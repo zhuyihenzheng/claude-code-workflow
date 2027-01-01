@@ -1,6 +1,6 @@
 # 画面試験
 
-設計書をもとにケース（`cases.mjs`）を書き、実ブラウザーで実行して、試験仕様書・試験結果・証跡を出力する。フレームワークは [midscene-poc](https://github.com/zhuyihenzheng/midscene-poc) を、コミット SHA を固定して使用する（`package.json`。Playwright のバージョンも固定している）。
+設計書をもとにケース（`cases.mjs`）を書き、実ブラウザーで実行して、試験仕様書・試験結果・証跡を出力する。フレームワークは [midscene-poc](https://github.com/zhuyihenzheng/midscene-poc) を、コミット SHA を固定して使用する（`package.json`。Playwright のバージョンも固定している）。midscene-poc は非公開リポジトリのため、`npm install` には読み取り権限のある GitHub アカウント（SSH 鍵など）が必要である。
 
 ## 初回のセットアップ
 
@@ -13,7 +13,7 @@ cp .env.example .env                                                        # �
 
 `site.mjs` の `login` を実画面に合わせ、`design` に設計書（Markdown）のパスを指定する。ブラウザーは既定で Chrome を使用する。ない場合は `npx playwright install chromium` を実行し、`.env` の `TEST_BROWSER_CHANNEL` を `chromium` にする。
 
-GitHub から取得できない環境では、midscene-poc のリポジトリで `npm pack` を実行し、生成された `.tgz` を社内のパッケージ置き場に配置して `package.json` の参照先を変更する。
+GitHub から取得できない環境や、読み取り権限のない利用者には、midscene-poc のリポジトリで `npm pack` を実行し、生成された `.tgz` を社内のパッケージ置き場に配置して `package.json` の参照先を変更する。
 
 ## 日常のコマンド（`screen-tests/` で実行）
 

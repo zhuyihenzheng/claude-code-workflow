@@ -341,6 +341,25 @@ class TemplateTests(unittest.TestCase):
                 path.write_text('[broken dependency link](missing.md)', encoding='utf-8')
             self.assertEqual({p.relative_to(root).as_posix() for p in markdown_files(root)}, {'docs/guide.md', 'README.md'})
 
+    def test_the_private_framework_token_stays_in_one_step(self):
+        text = (ROOT / '.github/workflows/validate.yml').read_text(encoding='utf-8')
+        data = yaml.load(text, Loader=yaml.BaseLoader)
+        self.assertNotIn('pull_request_target', data['on'], 'it would hand secrets to code from forks')
+        self.assertEqual(text.count('secrets.'), 1)
+        steps = data['jobs']['sample-app']['steps']
+        step = next(s for s in steps if 'secrets.' in json.dumps(s))
+        self.assertIn('head.repo.full_name == github.repository', step['if'])
+        self.assertNotIn('npm', step['run'], 'package scripts must not see the token')
+        self.assertIn('exit 1', step['run'], 'a missing token is an error, not a silent skip')
+        # What the private framework prints or generates must not reach the public log or the artifact.
+        e2e = (ROOT / 'tests/e2e_sample_app.sh').read_text(encoding='utf-8')
+        after = e2e[e2e.index('step "screen tests: install the pinned framework"'):]
+        for line in after.splitlines():
+            if re.search(r'run\.mjs --engine|npm install|npx screen-test', line):
+                self.assertRegex(line, r'^private |> "\$PRIVATE/')
+        copied = re.findall(r'^cp (.+) "\$OUT/[^"]*"$', after, re.M)
+        self.assertEqual(copied, ['"$EXCEL_MD"', 'site.mjs'], 'only files of this repository go into the public artifact')
+
     def test_validation_runs_on_pr_and_main_push_only(self):
         data = yaml.load((ROOT / '.github/workflows/validate.yml').read_text(encoding='utf-8'), Loader=yaml.BaseLoader)
         self.assertIn('pull_request', data['on'])

@@ -95,7 +95,26 @@ jobs:
       - run: python -m pip install -r requirements-dev.txt
       - run: npm install --no-save --no-package-lock playwright@1.65.1 htmx.org@2.0.11
       - run: npx playwright install --with-deps chromium
+      # screen-tests/ installs the private midscene-poc repository. GitHub gives no secrets to pull requests from
+      # forks, so those skip the screen tests (with a warning); everywhere else a missing token is an error.
+      # Only this step sees the token: npm, which runs package scripts, installs from the local clone instead.
+      - name: Fetch the private screen-test framework (read-only)
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          MIDSCENE_POC_TOKEN: ${{ secrets.MIDSCENE_POC_TOKEN }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          if [ -z "$MIDSCENE_POC_TOKEN" ]; then
+            echo "::error::The secret MIDSCENE_POC_TOKEN is not set: a fine-grained token with read-only Contents access to midscene-poc"
+            exit 1
+          fi
+          # shellcheck disable=SC2016
+          git -c credential.helper= -c credential.helper='!f() { echo username=x-access-token; echo "password=$MIDSCENE_POC_TOKEN"; }; f' \
+            clone --quiet --bare https://github.com/zhuyihenzheng/midscene-poc.git "$RUNNER_TEMP/midscene-poc.git"
+          git config --global url."file://$RUNNER_TEMP/midscene-poc.git".insteadOf "ssh://git@github.com/zhuyihenzheng/midscene-poc.git"
       - run: bash tests/e2e_sample_app.sh
+        env:
+          E2E_SKIP_SCREEN_TESTS: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && '1' || '' }}
       - if: always()
         uses: actions/upload-artifact@v4
         with:
