@@ -20,10 +20,12 @@ xlsx2ai.py が生成した specs-ai/<ブック>/sheets/<シート>.md）の「�
                              value を省略するとキーの有無だけを比べる。
   code.files                 プロジェクトのルートからの glob。.properties は Java のエスケープ（\\uXXXX、\\n、行の継続）を戻してから読む。
   code.pattern               名前付きグループ key（と value）を持つ正規表現。行ごとに複数行モードで適用する。
-  normalize                  placeholders：{0} や {名前} を同じものとみなす。whitespace：連続する空白を 1 つにする。
+  normalize                  placeholders：{0} と {名前} を同じものとみなす（両方が番号なら番号と順序も比べる）。
+                             whitespace：連続する空白を 1 つにする。
   ignore_keys                比べないキーの正規表現（フレームワークのメッセージなど）。
 
-報告：設計書にだけあるキー（実装漏れ）、コードにだけあるキー（設計書の更新漏れ）、値の違い。
+報告：設計書にだけあるキー（実装漏れ）、コードにだけあるキー（設計書の更新漏れ）、値の違い、
+コード側で同じキーに違う値があるもの（messages_ja.properties のような言語別のファイルどうしは除く）。
 終了コード：0 = 一致、1 = 不一致、2 = 設定の誤り・ファイルがない（検査未完了）。
 標準ライブラリのみを使用する（Python 3.9+）。
 """
@@ -122,14 +124,38 @@ def design_values(path, key, value):
     return found
 
 
+def placeholder_numbers(text):
+    """Index of each {placeholder} in order: '{0} {名前} {1,number}' -> ['0', None, '1']."""
+    return [m.group(1) for m in re.finditer(r'\{(?:\s*(\d+)\s*(?:,[^{}]*)?|[^{}]*)\}', text)]
+
+
+def same_value(left, right, normalizers):
+    a, b = left, right
+    for name in normalizers:
+        a, b = NORMALIZERS[name](a), NORMALIZERS[name](b)
+    if a != b:
+        return False
+    # {0} and {名前} are interchangeable, but {0} and {1} are different arguments.
+    return 'placeholders' not in normalizers or all(
+        x is None or y is None or int(x) == int(y)
+        for x, y in zip(placeholder_numbers(left), placeholder_numbers(right)))
+
+
+def language(path):
+    """'' for messages.properties, '_ja' for messages_ja.properties, '_zh_Hans_CN' for messages_zh_Hans_CN.properties."""
+    match = re.search(r'_[a-z]{2,3}(?:_[A-Z][a-z]{3})?(?:_(?:[A-Z]{2}|\d{3}))?$', path.stem) if path.suffix == '.properties' else None
+    return match.group() if match else ''
+
+
 def code_values(root, files, pattern):
+    """({key: (value, place)}, {(key, language): [(value, place), ...]}): the value compared, and all values found."""
     regex = re.compile(pattern, re.M)
     if 'key' not in regex.groupindex:
         raise SyncError(f'code.pattern に名前付きグループ key がありません：{pattern}')
     paths = sorted({p for glob in files for p in root.glob(glob) if p.is_file()})
     if not paths:
         raise SyncError(f'code.files に一致するファイルがありません：{files}')
-    found = {}
+    found, every = {}, {}
     for path in paths:
         text = read_text(path)
         unescape = properties_unescape if path.suffix == '.properties' else (lambda t: t)
@@ -137,8 +163,10 @@ def code_values(root, files, pattern):
             name = unescape(match.group('key').strip())
             value = unescape(match.group('value')) if 'value' in regex.groupindex and match.group('value') is not None else ''
             line = text.count('\n', 0, match.start()) + 1
-            found.setdefault(name, (value.strip(), f'{path.relative_to(root).as_posix()}:{line}'))
-    return found
+            entry = (value.strip(), f'{path.relative_to(root).as_posix()}:{line}')
+            found.setdefault(name, entry)
+            every.setdefault((name, language(path)), []).append(entry)
+    return found, every
 
 
 def run_check(root, check):
@@ -154,17 +182,13 @@ def run_check(root, check):
         raise SyncError(f'{check["id"]}：設計書がありません：{design["file"]}（Excel の設計書は python scripts/xlsx2ai.py で生成する）')
     value_column = design.get('value')
     expected = design_values(design_path, design['key'], value_column)
-    actual = code_values(root, code['files'], code['pattern'])
+    actual, every = code_values(root, code['files'], code['pattern'])
     ignored = [re.compile(p) for p in check.get('ignore_keys', [])]
 
     def kept(names):
         return {n for n in names if not any(p.search(n) for p in ignored)}
 
-    def norm(text):
-        for name in check.get('normalize', []):
-            text = NORMALIZERS[name](text)
-        return text
-
+    normalizers = check.get('normalize', [])
     problems = []
     rel = design['file']
     for name in sorted(kept(expected) - set(actual)):
@@ -173,9 +197,17 @@ def run_check(root, check):
         problems.append(f'コードにだけある（設計書の更新漏れ）：{name}（{actual[name][1]}）')
     if value_column:
         for name in sorted(kept(expected) & set(actual)):
-            if norm(expected[name][0]) != norm(actual[name][0]):
+            if not same_value(expected[name][0], actual[name][0], normalizers):
                 problems.append(f'値が違う：{name}：設計書 {expected[name][0]!r}（{rel}:{expected[name][1]}）、'
                                 f'コード {actual[name][0]!r}（{actual[name][1]}）')
+        reported = kept(actual)
+        for (name, _language), (first, *rest) in sorted(every.items()):
+            if name not in reported:
+                continue
+            different = [entry for entry in rest if not same_value(first[0], entry[0], normalizers)]
+            if different:
+                problems.append(f'コードで同じキーに違う値がある：{name}：' + '、'.join(
+                    f'{value!r}（{place}）' for value, place in [first, *different]))
     return len(kept(expected) & set(actual)), problems
 
 

@@ -142,6 +142,29 @@ class Xlsx2AiTests(unittest.TestCase):
         chars = sum(len(p.read_text(encoding='utf-8')) for p in (book / 'sheets').glob('*.md'))
         self.assertEqual(json.loads((self.out / xlsx2ai.MANIFEST).read_text(encoding='utf-8'))['books']['flow']['chars'], chars)
 
+    def test_check_and_repair_missing_index_and_sheet(self):
+        make_book(self.src / 'a.xlsx')
+        self.assertEqual(run(self.src, self.out)[0], 0)
+        for path in (self.out / 'index.md', self.out / 'a/sheets/表紙.md'):
+            path.unlink()
+            self.assertEqual(run(self.src, self.out, '--check')[0], 1, path)
+            self.assertFalse(path.exists())
+            self.assertEqual(run(self.src, self.out)[0], 0)
+            self.assertTrue(path.is_file())
+            self.assertEqual(run(self.src, self.out, '--check')[0], 0)
+
+    def test_overlapping_book_destinations_and_unmanaged_directories_are_preserved(self):
+        make_book(self.src / 'db.xlsx')
+        make_book(self.src / 'db/a.xlsx')
+        self.assertEqual(run(self.src, self.out)[0], 2)
+        self.assertFalse(self.out.exists())
+        (self.src / 'db/a.xlsx').unlink()
+        existing = self.out / 'db/team-notes.md'
+        existing.parent.mkdir(parents=True)
+        existing.write_text('notes', encoding='utf-8')
+        self.assertEqual(run(self.src, self.out)[0], 2)
+        self.assertEqual(existing.read_text(encoding='utf-8'), 'notes')
+
     def test_output_from_an_older_format_is_regenerated(self):
         make_book(self.src / 'a.xlsx')
         self.assertEqual(run(self.src, self.out)[0], 0)
@@ -227,6 +250,42 @@ class Xlsx2AiTests(unittest.TestCase):
         self.assertNotIn('b/index.md', (self.out / 'index.md').read_text(encoding='utf-8'))
         self.assertEqual(run(self.src, self.out, '--check')[0], 0)
 
+    def test_files_people_added_survive_both_reconversion_and_removal(self):
+        changed, removed, clean = (self.src / name for name in ('a.xlsx', 'b.xlsx', 'c.xlsx'))
+        for book in (changed, removed, clean):
+            make_book(book)
+        self.assertEqual(run(self.src, self.out)[0], 0)
+        notes = [self.out / 'a/sheets/レビューメモ.md', self.out / 'b/notes.txt']
+        for note in notes:
+            note.write_text('人が書いたメモ', encoding='utf-8')
+        (self.out / 'c/.DS_Store').write_bytes(b'x')
+        make_book(changed, flow_on_sheet='表紙')
+        make_book(clean, flow_on_sheet='表紙')
+        removed.unlink()
+        for with_files in (True, False):  # a manifest from before "files" was recorded protects by layout instead
+            with self.subTest(with_files=with_files):
+                if not with_files:
+                    path = self.out / xlsx2ai.MANIFEST
+                    data = json.loads(path.read_text(encoding='utf-8'))
+                    for entry in data['books'].values():
+                        entry.pop('files')
+                    path.write_text(json.dumps(data), encoding='utf-8')
+                    notes[0] = notes[0].rename(self.out / 'a/レビューメモ.md')
+                code, log = run(self.src, self.out)
+                self.assertEqual(code, 2, log)
+                for note in notes:
+                    self.assertEqual(note.read_text(encoding='utf-8'), '人が書いたメモ')
+                    self.assertIn(note.name, log)
+                self.assertTrue((self.out / 'b/index.md').is_file())
+                self.assertTrue((self.out / 'c/flows/表紙.mmd').is_file(), 'other books are still converted')
+                self.assertEqual(run(self.src, self.out, '--check')[0], 1, 'the blocked books stay stale')
+        for note in notes:
+            note.unlink()
+        code, log = run(self.src, self.out)
+        self.assertEqual(code, 0, log)
+        self.assertFalse((self.out / 'b').exists())
+        self.assertEqual(run(self.src, self.out, '--check')[0], 0)
+
     def test_lock_files_ignored_and_media_only_on_request(self):
         make_book(self.src / 'pics.xlsx', media=True)
         (self.src / '~$pics.xlsx').write_bytes(b'lock')
@@ -248,7 +307,7 @@ class Xlsx2AiTests(unittest.TestCase):
         real_rename = Path.rename
 
         def locked(self_path, target):
-            if self_path.name.endswith('.tmp'):
+            if self_path.name == 'book':
                 raise PermissionError('locked by another process')
             return real_rename(self_path, target)
 

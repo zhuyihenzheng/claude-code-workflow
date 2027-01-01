@@ -12,7 +12,9 @@ TEST-*.xml を読み、次を書き出す：
 
 観点の列は、テストのソースの @DisplayName（クラスとメソッド）から取る。ない場合はメソッド名になる。
 成績書の 1 行は 1 回の実行結果であり、手で編集しない。結果を変えたい場合はテストかコードを直して再実行する。
-終了コード：0 = 作成した（すべて成功）、1 = 作成した（失敗・エラーがある）、2 = 結果のファイルがない・読めない。
+判定は、1 件も実行されていない場合（0 ケース、またはすべてスキップ）は「未検証」とし、合格にしない。
+終了コード：0 = 作成した（1 件以上を実行し、失敗なし）、1 = 作成した（失敗・エラーがある）、
+2 = 検証できていない（結果のファイルがない・読めない・書き出せない、または 1 件も実行されていない）。
 標準ライブラリのみを使用する（Python 3.9+）。
 """
 import argparse
@@ -32,8 +34,19 @@ RESULTS = {'ok': 'OK', 'failure': 'NG', 'error': 'NG（エラー）', 'skipped':
 DISPLAY_NAME = re.compile(r'@DisplayName\(\s*"((?:[^"\\]|\\.)*)"\s*\)')
 
 
+UNVERIFIED = '未検証'
+
+
 class ReportError(Exception):
     pass
+
+
+def verdict(cases):
+    """不合格 if anything failed, 未検証 if nothing actually ran (no cases or all skipped), else 合格."""
+    results = {c['result'] for c in cases}
+    if results & {'failure', 'error'}:
+        return '不合格'
+    return '合格' if 'ok' in results else UNVERIFIED
 
 
 def report_files(root):
@@ -117,7 +130,7 @@ def summary(cases, files, root, title):
             ('コミット', commit(root)), ('テストクラス', len({c['class'] for c in cases})), ('ケース', len(cases)),
             ('OK', count['ok']), ('NG', count['failure'] + count['error']), ('スキップ', count['skipped']),
             ('実行時間（秒）', round(sum(c['time'] for c in cases), 3)),
-            ('判定', '合格' if count['failure'] + count['error'] == 0 and cases else '不合格')]
+            ('判定', verdict(cases))]
 
 
 HEADERS = ('No.', 'テストクラス', '観点', 'メソッド', '結果', '時間（秒）', '失敗の内容')
@@ -234,14 +247,22 @@ def main(argv=None):
         return 2
     info, rows = summary(cases, files, root, args.title), rows_of(cases)
     out = (args.out or root / 'target/test-report').resolve()
-    out.mkdir(parents=True, exist_ok=True)
-    (out / f'{NAME}.md').write_text(markdown(info, rows), encoding='utf-8', newline='\n')
-    write_xlsx(out / f'{NAME}.xlsx', [
-        ('集計', sheet_xml([('項目', '値'), *info], (18, 48))),
-        ('結果一覧', sheet_xml([HEADERS, *rows], (6, 36, 48, 32, 12, 10, 60), ng_column=5)),
-    ])
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        with (out / f'{NAME}.md').open('w', encoding='utf-8', newline='\n') as stream:
+            stream.write(markdown(info, rows))
+        write_xlsx(out / f'{NAME}.xlsx', [
+            ('集計', sheet_xml([('項目', '値'), *info], (18, 48))),
+            ('結果一覧', sheet_xml([HEADERS, *rows], (6, 36, 48, 32, 12, 10, 60), ng_column=5)),
+        ])
+    except OSError as error:
+        print(f'junit_report: 書き出せません：{error}', file=sys.stderr)
+        return 2
     failed = sum(1 for c in cases if c['result'] in ('failure', 'error'))
     print(f'junit_report: {len(cases)} ケース（NG {failed}）の成績書を作成しました：{out / NAME}.md / .xlsx')
+    if verdict(cases) == UNVERIFIED:
+        print('junit_report: 未検証：1 件も実行されていません（0 ケース、またはすべてスキップ）。合格として扱わない', file=sys.stderr)
+        return 2
     return 1 if failed else 0
 
 

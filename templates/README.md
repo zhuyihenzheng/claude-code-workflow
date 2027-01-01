@@ -37,7 +37,7 @@
    | `error` | 写入失败（例如路径上有同名文件） | 其余文件照常写入，退出码 1 |
 
    已有的 `Bash(./mvnw *)` 等宽泛规则或与模板 deny/ask 冲突的 allow 会在输出中提示。脚本不删除任何文件，合并后仍须 `git diff` 审查再提交。不用脚本时按相同规则逐项手动合并，不要整目录覆盖。
-   导入并填写完成后运行 `python3 scripts/install.py doctor /path/to/your-project`：只读检查 AGENTS.md 是否还有 TODO、CLAUDE.md 是否导入 AGENTS.md、权限规则与 MCP 配置有无风险、Copilot 镜像是否同步、`.env` 是否误入库；有 `fail` 时退出码为 1。
+   导入并填写完成后运行 `python3 scripts/install.py doctor /path/to/your-project --run-checks`：检查 AGENTS.md 是否还有 TODO、CLAUDE.md 是否导入 AGENTS.md、权限规则与 MCP 配置有无风险、Copilot 镜像是否同步、`.env` 是否误入库；有 `fail` 时退出码为 1。不加 `--run-checks` 时只读文件、不执行目标项目的脚本，规则同步、guard、知识与设计书对照显示为 `skip`（未检查，不等于通过）。
 2. AGENTS.md 的“チーム共通ルール”跨系统原样复制；只在“本システム固有情報”填写 JSP / HTMX / 两者并用、版本、样例路径、启动方式与测试类。MyBatis 项目保留 Mapper，不引入 JPA；外部 Tomcat/WAR 使用自己的部署命令。CLAUDE.md 保持 `@AGENTS.md` 导入，只放 agent 需要的 Claude Code 补充；给人看的配置说明在 [`.claude/README.md`](project/.claude/README.md)（日文，不会加载进会话）。
 3. 手动运行目标项目的 `./mvnw -q compile`、相关测试和 `./mvnw verify`；Windows CMD 用 `mvnw.cmd`，Git Bash 用 `./mvnw.cmd`，PowerShell 用 `.\mvnw.cmd`，参数相同。先解决环境问题，再考虑可选 hook。
 4. 按需合并 `.mcp.json`。默认只有 Context7（无密钥公共访问）和隔离 Playwright；不用的 server 直接移除。
@@ -72,16 +72,16 @@ node scripts/htmx-check.mjs --storage-state target/htmx-check/state.json --clear
 
 ## Excel 设计书转换脚本
 
-[`project/scripts/xlsx2ai.py`](project/scripts/xlsx2ai.py) 把 `specs/` 下的 .xlsx/.xlsm 转成 `specs-ai/`：按 sheet 拆分的 Markdown（表还原成 Markdown 表、地の文按缩进成为列表、图形流程图以 Mermaid 嵌入）、同名的 ExStruct light JSON（需要单元格位置时用）以及目次。只重转 SHA-256 变化的文件，删除原本已不存在的输出；`--check` 供 CI 检查过期。需 Python 3.11+ 与 `pip install "exstruct==0.9.1" "excel2md==2.3.0"`。模板 settings 同时 deny `Read(/**/*.xlsx)` / `Read(/**/*.xlsm)`，避免 AI 直接读原本。实测数据、人工处理项与 MCP 定位见 [11 · Excel 设计书](../docs/11-Excel设计书.md)。
+[`project/scripts/xlsx2ai.py`](project/scripts/xlsx2ai.py) 把 `specs/` 下的 .xlsx/.xlsm 转成 `specs-ai/`：按 sheet 拆分的 Markdown（表还原成 Markdown 表、地の文按缩进成为列表、图形流程图以 Mermaid 嵌入）、同名的 ExStruct light JSON（需要单元格位置时用）以及目次。原本变化或生成文件缺失时重转对应的工作簿，原本删除时清理对应输出。`--check` 可在 CI 中检查这些情况。需 Python 3.11+ 与 `pip install "exstruct==0.9.1" "excel2md==2.3.0"`。模板 settings 同时 deny `Read(/**/*.xlsx)` / `Read(/**/*.xlsm)`，避免 AI 直接读原本。实测数据、人工处理项与 MCP 定位见 [11 · Excel 设计书](../docs/11-Excel设计书.md)。
 
 ## 确定性检查（guard）与纠正流程
 
 [`project/scripts/guard.py`](project/scripts/guard.py) 按 [`project/config/guard/rules.json`](project/config/guard/rules.json) 检查代码，只用标准库（Python 3.9+）。退出码 `0` 通过、`1` 有新违规、`2` 规则或配置有误（未完成检查，不能当成通过）。每条规则带修法（`message`）、来源（`origin`）和真实错误样例（`examples`），每次运行先自检样例。
 
 - **导入已有项目**：先运行 `python3 scripts/guard.py`。既有违规多时，由人执行一次 `python3 scripts/guard.py --init-baseline`，接受现状；此后件数只减不增，修好后用 `--update-baseline` 收紧。基线写入 `config/guard/baseline.json`，请提交。
-- **例外**：由人登记在 `config/guard/allow.json`（规则、文件、违规行里的文字、期限 1 年内、批准人、理由）。写在源码注释里的 `guard:allow` 会被当成违规，因为 agent 不经批准就能写。
+- **例外**：由人登记在 `config/guard/allow.json`（规则、文件、违规行里的文字、期限 1 年内、批准人、理由）。一条例外只接受一处违规，同样的写法有两处就登记两条。写在源码注释里的 `guard:allow` 会被当成违规，因为 agent 不经批准就能写。
 - **权限**：检查、`--list`、`--update-baseline` 预先允许；`--init-baseline` 与编辑 `config/guard/`（规则、基线、例外）为 ask。
-- **CI**：`ci.yml.example` 在构建前运行 guard；`install.py doctor` 也会运行它，并核对 AGENTS.md 里 `〔guard: id〕` 标注的规则都存在。
+- **CI**：`ci.yml.example` 在构建前运行 guard；`install.py doctor --run-checks` 也会运行它；`doctor` 还会核对 AGENTS.md 里 `〔guard: id〕` 标注的规则都存在。
 - **增长规则**：人纠正 agent 后，skill [`correct`](project/.claude/skills/correct/SKILL.md) 按“设计 → 类型 → guard 规则 → 测试 → 文字”的顺序落地，并在 AGENTS.md 标注。
 - **功能地图**：[`project/docs/feature-map/`](project/docs/feature-map/README.md) 与 skill [`feature-map`](project/.claude/skills/feature-map/SKILL.md)。一个功能一个文件，写可执行的命令与合格结果；code-reviewer 与 [PR 模板](project/.github/pull_request_template.md)从这些证据开始。
 
@@ -96,13 +96,13 @@ node scripts/htmx-check.mjs --storage-state target/htmx-check/state.json --clear
 - [`project/scripts/xlsx_patch.py`](project/scripts/xlsx_patch.py) 按变更指示（JSON）改 Excel，只用标准库。`apply` 写入前自检，`diff --expect` 核对人的修改。
 - skill [`change-flow`](project/.claude/skills/change-flow/SKILL.md) 把设计书、实现、单体测试、画面试验、试验书串成一条流程。
 - `xlsx_patch.py` 的 `table.append` 在表下的空行追加行（沿用最后一行的格式；没有空行就停下，不插入行）。
-- [`project/scripts/spec_sync.py`](project/scripts/spec_sync.py) 按 `config/spec-sync.json` 比较设计书的表（含 `xlsx2ai.py` 生成的 Markdown）与代码里用正则取出的值，报告实现遗漏、设计书漏改与值不同。
-- [`project/scripts/junit_report.py`](project/scripts/junit_report.py) 从 `target/surefire-reports/` 生成 単体テスト成績書（Markdown 与 Excel），观点取自测试的 `@DisplayName`。
+- [`project/scripts/spec_sync.py`](project/scripts/spec_sync.py) 按 `config/spec-sync.json` 比较设计书的表（含 `xlsx2ai.py` 生成的 Markdown）与代码里用正则取出的值，报告实现遗漏、设计书漏改、值不同、同一个 ID 在代码里有两个值，以及 `{0}` / `{1}` 颠倒。
+- [`project/scripts/junit_report.py`](project/scripts/junit_report.py) 从 `target/surefire-reports/` 生成 単体テスト成績書（Markdown 与 Excel），观点取自测试的 `@DisplayName`。一件都没有实际执行（0 件或全部跳过）时判定为“未検証”，退出码 2。
 
 ## 越用越准：项目知识与度量
 
 - skill [`knowledge`](project/.claude/skills/knowledge/SKILL.md)：每次作业结束时，把这次确认过的事实写回 [`project/docs/knowledge/`](project/docs/knowledge/README.md)：用语集（委托里的业务用语 ↔ 画面项目名、类名、表名）与代码地图（功能 ID ↔ 画面、Controller、设计书、测试、注意点）。作业开始时先读它们。
-- [`project/scripts/knowledge_check.py`](project/scripts/knowledge_check.py)：知识里写的路径不存在、功能 ID 不在功能地图里、用语重复时失败（CI 示例与 `doctor` 都会运行），不让过期的知识误导下一次作业。
+- [`project/scripts/knowledge_check.py`](project/scripts/knowledge_check.py)：知识里写的路径不存在、功能 ID 不在功能地图里、用语重复时失败（CI 示例与 `doctor --run-checks` 都会运行），不让过期的知识误导下一次作业。
 - [`project/scripts/ai_metrics.py`](project/scripts/ai_metrics.py)：用 `gh` 取已合并的 PR，按月统计 AI 的 PR 的一次通过率、评审后的返工提交数、变更要求数，并从 git 历史统计新增的 guard 规则与知识更新次数。一次通过率上升、返工下降，才说明“越来越准”。
 
 背景、分工与验证范围见 [14 · 改修流程与画面试验](../docs/14-改修流程与画面试验.md)。

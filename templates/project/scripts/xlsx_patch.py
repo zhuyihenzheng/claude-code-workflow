@@ -73,7 +73,7 @@ def tag_end(raw):
 
 def split_ref(ref):
     found = re.fullmatch(r'([A-Z]{1,3})([1-9][0-9]*)', ref)
-    if not found:
+    if not found or col_index(found.group(1)) > 16384 or int(found.group(2)) > 1048576:
         raise PatchError(f'セル番地が不正です：{ref}')
     return found.group(1), int(found.group(2))
 
@@ -147,7 +147,7 @@ def style_table(zf):
 
 
 def read_cells(xml, strings):
-    """{ref: (text, style, has_formula)} for every cell element in the sheet XML."""
+    """{ref: (text, style, formula)} with the formula expression and its shared/array attributes."""
     cells = {}
     data = re.search(r'<sheetData\b[^>]*?(?:/>|>(.*)</sheetData>)', xml, re.S)
     if data is None:
@@ -169,20 +169,22 @@ def read_cells(xml, strings):
                 text = rich_text(node.find(IS))
             else:
                 text = value.text or '' if value is not None else ''
-            cells[ref] = (text, node.get('s'), node.find(f'{{{NS_MAIN}}}f') is not None)
+            formula = node.find(f'{{{NS_MAIN}}}f')
+            cells[ref] = (text, node.get('s'), None if formula is None else (formula.text, sorted(formula.attrib.items())))
     return cells
 
 
-def merged_non_anchor(xml):
-    """Refs that lie inside a merged range but are not its top-left cell."""
-    blocked = set()
+def merged_ranges(xml):
+    ranges = []
     for found in re.finditer(r'<mergeCell\b[^>]*\bref="([A-Z]+)([0-9]+):([A-Z]+)([0-9]+)"', xml):
         c1, r1, c2, r2 = col_index(found.group(1)), int(found.group(2)), col_index(found.group(3)), int(found.group(4))
-        if (c2 - c1 + 1) * (r2 - r1 + 1) > 100000:
-            continue
-        blocked.update(f'{col_letters(c)}{r}' for c in range(c1, c2 + 1) for r in range(r1, r2 + 1)
-                       if (c, r) != (c1, r1))
-    return blocked
+        ranges.append((c1, r1, c2, r2))
+    return ranges
+
+
+def in_merged_tail(col, row, merges):
+    """True for a cell inside a merged range other than its top-left cell."""
+    return any(c1 <= col <= c2 and r1 <= row <= r2 and (col, row) != (c1, r1) for c1, r1, c2, r2 in merges)
 
 
 def normalize_text(text):
@@ -190,17 +192,18 @@ def normalize_text(text):
     return text.replace('\r\n', '\n').replace('\r', '\n')
 
 
-def plan_sheet(spec, cells, blocked):
+def plan_sheet(spec, cells, merges):
     """Resolve one sheet's instructions to ({ref: new text}, {ref: style of a new cell}).
     Raises PatchError without side effects."""
     sheet = spec['sheet']
     planned, styles = {}, {}
 
     def text_of(ref):
-        return planned.get(ref, cells.get(ref, ('', None, False))[0])
+        return planned.get(ref, cells.get(ref, ('', None, None))[0])
 
     def put(ref, change, label):
-        split_ref(ref)
+        letters, row = split_ref(ref)
+        col = col_index(letters)
         new = change['to'] if isinstance(change, dict) else change
         if not isinstance(new, str):
             raise PatchError(f'{sheet}!{ref}（{label}）：書き込む値は文字列で指定してください')
@@ -212,9 +215,9 @@ def plan_sheet(spec, cells, blocked):
         if isinstance(change, dict) and 'from' in change and text_of(ref) != normalize_text(str(change['from'])):
             raise PatchError(f'{sheet}!{ref}（{label}）：現在の値が from と一致しません。'
                              f'from={change["from"]!r}、現在={text_of(ref)!r}')
-        if cells.get(ref, ('', None, False))[2]:
+        if cells.get(ref, ('', None, None))[2]:
             raise PatchError(f'{sheet}!{ref}（{label}）：数式セルには書き込みません')
-        if ref in blocked:
+        if in_merged_tail(col, row, merges):
             raise PatchError(f'{sheet}!{ref}（{label}）：結合セルの左上以外には書き込みません')
         planned[ref] = new
 
@@ -255,11 +258,11 @@ def plan_sheet(spec, cells, blocked):
                 if name not in headers:
                     raise PatchError(f'{sheet}：列「{name}」が見出しにありません（追加する場合は add_columns に書く）')
                 put(f'{headers[name]}{rows[0]}', change, f'{key}={row_key}')
-        append_rows(sheet, table.get('append') or [], key, headers, header_row, by_key, cells, put, planned, styles, blocked)
+        append_rows(sheet, table.get('append') or [], key, headers, header_row, by_key, cells, put, planned, styles, merges)
     return planned, styles
 
 
-def append_rows(sheet, appended, key, headers, header_row, by_key, cells, put, planned, styles, blocked):
+def append_rows(sheet, appended, key, headers, header_row, by_key, cells, put, planned, styles, merges):
     """Write new keyed rows into the empty rows right below the table's last row (no row is inserted).
     New cells take the format of the same column in the last row, so borders and number formats continue."""
     if not isinstance(appended, list) or not all(isinstance(values, dict) for values in appended):
@@ -304,8 +307,8 @@ def append_rows(sheet, appended, key, headers, header_row, by_key, cells, put, p
             put(f'{headers[name]}{row}', value, f'{key}={row_key}（追加）')
         if last > header_row:
             for letters in headers.values():
-                ref, source = f'{letters}{row}', cells.get(f'{letters}{last}', ('', None, False))[1]
-                if ref not in cells and source is not None and ref not in blocked:
+                ref, source = f'{letters}{row}', cells.get(f'{letters}{last}', ('', None, None))[1]
+                if ref not in cells and source is not None and not in_merged_tail(col_index(letters), row, merges):
                     styles[ref] = source
                     planned.setdefault(ref, '')
 
@@ -468,7 +471,7 @@ def build_plan(book, specs):
                 raise PatchError(f'シート「{spec["sheet"]}」がありません（シート：{"、".join(parts)}）')
             xml = zf.read(parts[spec['sheet']]).decode('utf-8')
             cells = read_cells(xml, strings)
-            planned, styles = plan_sheet(spec, cells, merged_non_anchor(xml))
+            planned, styles = plan_sheet(spec, cells, merged_ranges(xml))
             if planned:
                 plan[parts[spec['sheet']]] = (spec['sheet'], planned, cells, xml, styles)
     return plan
@@ -547,18 +550,20 @@ def compare(before, after, expected=None):
             cells_a, cells_b = read_cells(xml_a, strings_a), read_cells(xml_b, strings_b)
             wanted = (expected or {}).get(name, {})
             for ref in sorted(set(cells_a) | set(cells_b), key=lambda r: (split_ref(r)[1], col_index(split_ref(r)[0]))):
-                old, new = cells_a.get(ref, ('', None, False)), cells_b.get(ref, ('', None, False))
+                old, new = cells_a.get(ref, ('', None, None)), cells_b.get(ref, ('', None, None))
                 label = f'{sheet_of[name]}!{ref}'
                 if old[0] != new[0]:
                     changes.append(f'{label}：{old[0]!r} → {new[0]!r}')
                     if expected is not None and wanted.get(ref) != new[0]:
                         problems.append(f'指示にない変更：{label}：{old[0]!r} → {new[0]!r}')
-                elif ref in cells_a and ref in cells_b and (old[2] != new[2] or style(styles_a, old[1]) != style(styles_b, new[1])):
+                # A cell the instructions create may carry a format (a row added below a table copies the last row's).
+                created = ref not in cells_a and ref in wanted
+                if old[2] != new[2] or (not created and style(styles_a, old[1]) != style(styles_b, new[1])):
                     problems.append(f'書式または数式が変わっています：{label}')
-                elif (ref in cells_a) != (ref in cells_b) and ref not in wanted:
+                elif old[0] == new[0] and (ref in cells_a) != (ref in cells_b) and ref not in wanted:
                     problems.append(f'空のセルの{"追加" if ref in cells_b else "削除"}：{label}')
             for ref, text in wanted.items():
-                if cells_b.get(ref, ('', None, False))[0] != text:
+                if cells_b.get(ref, ('', None, None))[0] != text:
                     problems.append(f'指示どおりになっていません：{sheet_of[name]}!{ref}（期待 {text!r}、実際 {cells_b.get(ref, ("",))[0]!r}）')
             if sheet_structure(xml_a) != sheet_structure(xml_b):
                 problems.append(f'セル以外の定義（列幅・結合・枠固定など）が変わっています：{sheet_of[name]}')
