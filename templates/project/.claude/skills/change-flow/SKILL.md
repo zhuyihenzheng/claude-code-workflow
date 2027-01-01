@@ -37,14 +37,14 @@ description: 既存機能の改修（仕様変更・不具合修正）を、設�
 
 - 変更後の設計書に基づいて単体テストを先に修正・追加し、想定した理由で失敗することを確認する。
 - 実装する。タスクに関係しない箇所は変更しない。
-- `./mvnw -Dtest=<TestClass> test` が成功することを確認する。テストには `@DisplayName` で、設計書のどの項目を確認するかを書く。
+- `python scripts/verify.py --test <TestClass>` が成功することを確認する。テストには `@DisplayName` で、設計書のどの項目を確認するかを書く。
 - 設計書の表とコードの値の対応が `config/spec-sync.json` に登録されている場合は、`python scripts/spec_sync.py` が終了コード 0 になることを確認する。メッセージ一覧のように設計書とコードで同じ値を持つ表を新しく変更した場合は、対応を登録する。
 
 完了条件：関連テストと `spec_sync.py` が成功し、実際のコマンド出力を提示している。
 
 ## 4. 画面試験
 
-画面の表示・入力チェック・メッセージ・遷移が変わる場合に実施する（`screen-tests/`。未導入の場合は `scripts/htmx-check.mjs` で変更箇所を確認し、その旨を報告する）。
+画面の表示・入力チェック・メッセージ・遷移が変わる場合に実施する（`screen-tests/`。未導入の場合は、通常の画面遷移は `config/page-check.json`（`scripts/page-check.mjs`）、HTMX は `scripts/htmx-check.mjs` で変更箇所を確認し、その旨を報告する）。
 
 1. `screen-tests/cases.mjs` の該当ケースを修正・追加する。期待値は設計書の記述から取り、画面に表示された値を写さない。ケース ID は変更しない。
 2. `node run.mjs --engine playwright --build-only` で、ケースの書き方を確認する。`観点カバレッジ.md`（設計書の項目にケースがあるか、根拠のない期待値がないか）は `site.mjs` の `design` に指定した Markdown から生成される。Excel の設計書は `xlsx2ai.py` が生成した `specs-ai/<ブック>/sheets/<シート>.md` を指定する。生成された観点カバレッジで、変更点の一覧とケース ID の対応を確認する。
@@ -67,8 +67,8 @@ description: 既存機能の改修（仕様変更・不具合修正）を、設�
 
 ## 6. レビューと報告
 
-- `./mvnw verify` と `python scripts/guard.py` を実行する。
+- `python scripts/verify.py` を実行する。「失敗」は直し、「未実行」は環境を整えて実行するか、理由を報告に書く。終了コードが 0 でない状態を完了としない。
 - 画面の操作や表示を変えた場合は、`docs/feature-map/` の該当する機能ファイルを同じ変更で更新する。
 - `knowledge` skill で、今回確かめた用語・場所・注意点を `docs/knowledge/` に書き戻し、`python scripts/knowledge_check.py` を実行する。
-- `REVIEW.md` の基準でレビューを受ける（Claude Code では code-reviewer サブエージェント、GitHub Copilot ではコードレビュー）。比較元のコミット、diff、変更点の一覧、テスト結果、guard の出力、`結果一覧.md` のパスを渡す。
+- `REVIEW.md` の基準でレビューを受ける（Claude Code では code-reviewer サブエージェント、GitHub Copilot ではコードレビュー）。比較元のコミット、diff、変更点の一覧、`python scripts/verify.py --status` の出力、`結果一覧.md` のパスを渡す。
 - 報告には、変更点の一覧、修正した設計書の箇所、追加・修正したテストとケース ID、各コマンドの結果、単体テスト成績書の出力先、書き戻した知識、未実施の検証とその理由を含める。

@@ -80,9 +80,9 @@ def closing(text, start, pair):
 
 
 class Method:
-    def __init__(self, owner, name, start, body, end, params, returns, header):
+    def __init__(self, owner, name, start, body, end, params, returns, header, arguments=''):
         self.owner, self.name, self.start, self.body, self.end = owner, name, start, body, end
-        self.params, self.returns, self.header = params, returns, header
+        self.params, self.returns, self.header, self.arguments = params, returns, header, arguments
         self.key = (owner.name, name)
 
     @property
@@ -181,7 +181,8 @@ class JavaFile(Source):
             end = closing(self.structure, body, '{}') if tail.group(1) == '{' else body
             returns = re.search(r'([\w.]+)(?:\s*<.*>)?(?:\s*\[\])*\s*$', self.structure[start:match.start()], re.S)
             owner.methods.append(Method(owner, match.group(1), start, body, end, split_params(self.code[match.end():close]),
-                                        returns.group(1).split('.')[-1] if returns else '', header))
+                                        returns.group(1).split('.')[-1] if returns else '', header,
+                                        self.code[match.end():close]))
         for owner in self.types:
             if owner.kind == 'record':
                 inner = re.search(r'\((.*)\)', owner.header, re.S)
@@ -302,7 +303,7 @@ class ProjectIndex:
                 source = Source(rel, text)
                 if path.suffix == '.sql':
                     self._sql_file(source)
-                elif path.suffix == '.xml' and '<mapper' in text:
+                elif path.suffix == '.xml' and re.match(r'\ufeff?\s*(?:<\?xml.*?\?>\s*|<!--.*?-->\s*|<!DOCTYPE[^>]*>\s*)*<mapper\b', text, re.S):
                     self._mapper_file(source)
             self.files[rel] = source
         self.types = {}
@@ -424,12 +425,12 @@ class ProjectIndex:
                     queue.append(child)
         return found
 
-    def _inherited_fields(self, java_type, seen=()):
+    def inherited_fields(self, java_type, seen=()):
         fields = {}
         for parent in java_type.parents:
             if parent not in seen:
                 for parent_type in self.find_types(parent, java_type.source):
-                    fields.update(self._inherited_fields(parent_type, (*seen, java_type.name)))
+                    fields.update(self.inherited_fields(parent_type, (*seen, java_type.name)))
         outer = [t for t in java_type.source.types if t.body < java_type.start < t.end]
         for outer_type in outer:
             fields.update(outer_type.fields)
@@ -441,7 +442,7 @@ class ProjectIndex:
         self.callers, self.calls, self.unknown = {}, {}, {}
         for source in self.java:
             for java_type in source.types:
-                fields = self._inherited_fields(java_type)
+                fields = self.inherited_fields(java_type)
                 blocks = [(m, m.body, m.end) for m in java_type.methods]
                 for method, start, end in blocks:
                     self._scan_calls(source, java_type, method, start, end, fields)

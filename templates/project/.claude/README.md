@@ -25,7 +25,7 @@ GitHub Copilot と併用する場合に Copilot へ効くもの・効かない�
 ## 権限（settings.json）
 
 - プロジェクトルート／worktree ルートから Claude Code を起動する。`/src/...` のようなパスはそこを基準に解決される。有効な権限は `/permissions` で確認する。
-- Maven は `compile` / `test` / `verify` の完全一致のみを許可している。`Bash(./mvnw *)` のような広い許可は deploy や任意のプラグイン実行も通すため追加しない。
+- Maven は `compile` / `test` / `verify` の完全一致と、`scripts/verify.py` を通した実行だけを許可している。`Bash(./mvnw *)` のような広い許可は deploy や任意のプラグイン実行も通すため追加しない。
 - deny／ask は Claude Code の組み込みツールに対する制御であり、プロセスの隔離ではない。任意のスクリプト、MCP、hooks の権限は別途管理する（OS のサンドボックス、最小権限の認証情報）。
 - `bypassPermissions` モード、claude.ai コネクタ、Artifact の公開は無効としている。有効にする場合は社内の承認を得る。外部への通信の制限は、管理者が配布するサンドボックスの許可リストで行う。
 - マイグレーションのディレクトリは deny ではなく ask としている。新規追加は確認のうえで行い、マージ済みファイルの不変性はマイグレーションツールと CI で検証する。
@@ -39,6 +39,13 @@ GitHub Copilot と併用する場合に Copilot へ効くもの・効かない�
 - ルールの追加は `correct` skill の手順で行う。`examples.bad` には実際にあった誤りを入れ、`examples.good` には誤検知しやすい正しい書き方を入れる。どちらかが期待どおりでなければ guard は終了コード 2 で止まる。
 - guard は文字列の一致しか見ない。クラス間の依存は ArchUnit（`src/test/java/ArchitectureTest.java`）、JSP の構文に基づく検査は PMD（`config/pmd/jsp-ruleset.xml`）で行い、どちらも `./mvnw verify` で実行される。導入時に既存の違反が多い場合は、ArchUnit は `FreezingArchRule`、PMD は `maxAllowedViolations` で現状を記録し、以後は減らすだけにする。
 - maven-pmd-plugin の設定は `<plugin>` 直下に置く。`<execution>` の中に置くと、`check` が内部で実行する解析に設定が渡らず、JSP を検査しないまま成功する。
+
+## 統一検証（verify）
+
+- `python3 scripts/verify.py` は `config/verify.json` の検査のうち、変更したファイルに関係するものを実行し、結果を `target/verify/` に残す。結果は「合格・失敗・未実行・不適用」の 4 つで、終了コードは 0 = すべて合格、1 = 失敗、2 = 未実行がある。人、Claude Code、Copilot、CI が同じコマンドを使う。
+- `config/verify.json` に書いたコマンドは確認なしで実行されるため、このファイルの編集は ask とし、CODEOWNERS の対象にしている。導入時に人が `screen`（画面の確認）の起動コマンドを設定する。別の技術スタックでは `run` と `when` を置き換える（例：`"run": ["npm", "test"]`）。`junit` に JUnit 形式の結果ファイルを指定すると、1 件も動いていないテストを合格にしない。
+- `--test クラス#メソッド` は、決まった形のテスト名だけを受け付ける。これにより、単体のテストは確認なしで実行でき、`./mvnw *` のような広い許可は不要になる。
+- 結果はファイルの内容の識別子と一緒に保存される。コードを変えると `--status` が「今のコードに対するものではない」と答える。
 
 ## 設計書・知識・成績書のスクリプト
 

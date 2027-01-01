@@ -48,7 +48,7 @@ python3 scripts/install.py doctor /path/to/your-project --run-checks   # 導入�
 ### 初回の動作確認
 
 1. 導入先の `AGENTS.md` に JDK、ビルドコマンド、参照する画面と起動方法を記入し、インストーラーの `conflict` を確認します。このリポジトリで `python3 scripts/install.py doctor /path/to/your-project --run-checks` を実行し、`fail` を解消して各 `warn` の対応要否を判断します。
-2. 導入先のルートで `python3 scripts/sync_rules.py --check`、`python3 scripts/guard.py`、`./mvnw verify` を実行します。既存の CI にもこの 3 つを追加できます。GitHub Actions を新設する場合は [ci.yml.example](templates/project/.github/workflows/ci.yml.example) を参照してください。
+2. `config/verify.json` に画面の確認（`screen`）の起動コマンドを設定し、使わない検査を削除してから、導入先のルートで `python3 scripts/verify.py --all` を実行します。既存の CI にもこのコマンドを追加できます。GitHub Actions を新設する場合は [ci.yml.example](templates/project/.github/workflows/ci.yml.example) を参照してください。
 3. よく改修する画面を 1 つ選び、正常系と入力エラー時の期待結果を決めます。アプリを起動してブラウザーで両方を確認し、コマンド、アサーション、証跡の保存先を機能マップに記録します。[注文登録の記入例](tests/fixtures/sample-app/docs/feature-map/S01-order-new.md)を参照してください。
 
 ## 導入されるもの
@@ -81,6 +81,10 @@ docs/feature-map/README.md        機能マップの書式（1 機能 1 ファ�
 docs/knowledge/README.md          プロジェクト知識の書式（用語集：業務用語 ↔ コード上の名前、コードマップ：機能 ID ↔ ファイルと注意点）
 .mcp.json                         Playwright（--isolated、ローカルプロセス、バージョン固定）
 scripts/sync_rules.py             rules から Copilot の指示を生成し、--check で差分を検出する
+scripts/verify.py                 統一検証：変更内容に合う検査を実行し証跡を残す。結果は合格・失敗・未実行・不適用の 4 つだけ
+config/verify.json                verify.py が実行する検査（技術スタックが違う場合はここを変える。編集は ask、CODEOWNERS の対象）
+scripts/mybatis_check.py          Mapper のインターフェースと XML の対応、#{…} と <if test> の項目名があるか
+scripts/page-check.mjs            実ブラウザーで通常の画面（Thymeleaf / JSP のフォーム送信）を確認する。内容は config/page-check.json
 scripts/guard.py                  決定的チェック：新しい違反、期限切れの例外、壊れたルールで失敗する。既存の違反は縮小だけができる
 scripts/htmx-check.mjs            実ブラウザーで HTMX のフラグメント置換を検証する（ログイン状態、セッション失効に対応）
 scripts/xlsx2ai.py                Excel 設計書をシート単位の Markdown（表・見出し・字下げの箇条書き・Mermaid）と JSON に変換する
@@ -103,6 +107,7 @@ src/test/java/ArchitectureTest.java （任意、--with-archunit）コンパイ�
 | `htmx-check.mjs`（実際の htmx と Chromium、Ubuntu） | ネイティブ Windows 上の Claude Code、Maven、MCP |
 | 導入 → `./mvnw verify` → 画面検証（Spring Boot + JSP + HTMX のサンプルアプリ、Ubuntu） | Claude Code のセッションでの実際の読み込み状況、GitHub App、有料の Action |
 | バージョンを固定した Playwright MCP／DBHub の起動とツール一覧の取得、workflow の actionlint | Copilot の各機能が AGENTS.md とパス別指示を読み込むかどうか |
+| `verify.py`、`mybatis_check.py`、`page-check.mjs`：旧システム例で最初から最後まで実行。項目名の書き違い、既存条件の破壊、フォームの結び付けの誤りを、それぞれ別の検査が検出（Ubuntu） | 実際のプロジェクトでの設定の手間、Windows でのアプリ起動を伴う画面の確認 |
 | `impact.py`：合成データの旧システム例で、仕込んだ影響箇所をすべて検出し、調べきれない箇所をすべて示す（3 OS）。例のテストは本物の PostgreSQL で実行（Ubuntu） | 実際の業務コードでの検出漏れの割合。DB 側の処理や別リポジトリは対象外 |
 | `guard.py` の単体テスト（3 OS）、サンプルアプリでの合格・実際の誤りの検出、機能マップのコマンドの実行（Ubuntu） | 初期ルールの業務コードでの誤検知率、`correct` の実際の修正指示での動き |
 | ArchUnit と PMD：サンプルアプリの `./mvnw verify`、guard では見えない同一パッケージの参照と、エスケープしていない EL の検出（Ubuntu） | マルチモジュールや既存の違反が多いプロジェクトへの導入 |

@@ -129,8 +129,8 @@ class JunitReportTests(unittest.TestCase):
 
     def test_the_ci_example_hides_neither_a_missing_report_nor_an_empty_one(self):
         ci = (ROOT / 'templates/project/.github/workflows/ci.yml.example').read_text(encoding='utf-8')
-        self.assertIn('junit_report.py || test $? -eq 1', ci, 'only "created, with failures" may continue')
-        self.assertRegex(ci, r'path: target/test-report/\n\s+if-no-files-found: error')
+        self.assertIn('run: python3 scripts/verify.py --all --except screen\n', ci, 'nothing after it may hide the exit code')
+        self.assertRegex(ci, r'target/test-report/\n(?:\s+target/.*\n)*\s+if-no-files-found: error')
 
     @unittest.skipUnless(importlib.util.find_spec('openpyxl'), 'openpyxl not installed')
     def test_the_workbook_opens_in_openpyxl(self):
