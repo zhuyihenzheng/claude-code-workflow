@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -181,18 +182,23 @@ class Verify(unittest.TestCase):
             def log_message(self, *_args):
                 pass
 
-        server = http.server.HTTPServer(('127.0.0.1', 0), Quiet)
+        # TCPServer, not HTTPServer: the latter looks the host name up, which takes over 30 seconds on macOS runners.
+        server = socketserver.TCPServer(('127.0.0.1', 0), Quiet)
+        port = server.server_address[1]
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        url = f'http://127.0.0.1:{server.server_port}/'
+        url = f'http://127.0.0.1:{port}/'
+        app = ('import http.server as h, socketserver as s; s.TCPServer.allow_reuse_address = True; '
+               f's.TCPServer(("127.0.0.1", {port}), h.SimpleHTTPRequestHandler).serve_forever()')
         check = {'id': 'screen', 'name': 'S', 'when': ['**'], 'run': py(f'import urllib.request as u; u.urlopen("{url}")'),
-                 'app': {'run': ['{python}', '-m', 'http.server', str(server.server_port), '--bind', '127.0.0.1'], 'ready': url, 'timeout': 30}}
+                 'app': {'run': py(app), 'ready': url, 'timeout': 30}}
         self.checks(check)
         code, out = self.run_cli('--all')
         server.shutdown()
         server.server_close()
         self.assertEqual(2, code)
         self.assertIn('すでに別のアプリケーションが動いている', out)
-        self.assertEqual(0, self.run_cli('--all')[0], out)
+        code, out = self.run_cli('--all')
+        self.assertEqual(0, code, out)
         self.assertFalse(verify.answers(url), '確認が終わったらアプリケーションを止める')
         self.checks({**check, 'app': {**check['app'], 'run': py('print("port in use"); raise SystemExit(1)')}})
         self.assertIn('起動せずに終了した', self.run_cli('--all')[1])
