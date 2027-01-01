@@ -117,6 +117,22 @@ class CopilotTests(unittest.TestCase):
             self.assertTrue(custom.is_file())
             self.assertEqual(run_sync(project, '--check').returncode, 0)
 
+    def test_a_handwritten_file_with_the_same_name_is_never_overwritten(self):
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory) / 'project'
+            shutil.copytree(PROJECT, project)
+            target = project / '.github/instructions/jsp.instructions.md'
+            target.write_text('---\napplyTo: "**/*.jsp"\n---\n项目自有规则\n', encoding='utf-8')
+            other = project / '.github/instructions/htmx.instructions.md'
+            other.unlink()
+            before = target.read_bytes()
+            for args in ((), ('--check',)):
+                result = run_sync(project, *args)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn('jsp.instructions.md', result.stderr)
+                self.assertEqual(target.read_bytes(), before)
+                self.assertFalse(other.exists(), 'nothing is written while a conflict is open')
+
     def test_block_lists_and_crlf_input(self):
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory)

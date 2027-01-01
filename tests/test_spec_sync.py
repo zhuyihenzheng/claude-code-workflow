@@ -89,6 +89,43 @@ class SpecSyncTests(unittest.TestCase):
         self.assertNotIn('spring.custom', out)
         self.assertNotIn('E003', out, 'escaped pipes and <br> in the design match the code')
 
+    def small(self, design, **files):
+        self.write('docs/messages.md', f'| メッセージID | メッセージ |\n|---|---|\n| E001 | {design} |\n')
+        for path in (self.root / 'src/main/resources').glob('*'):
+            path.unlink()
+        for name, text in files.items():
+            self.write(f'src/main/resources/{name}.properties', text)
+        self.config(CHECK)
+        return self.run_sync()
+
+    def test_one_key_with_two_values_in_the_code_is_a_mismatch(self):
+        code, out = self.small('古い', messages='E001=古い\nE001=新しい\n')
+        self.assertEqual(code, 1, out)
+        self.assertIn('[messages] コードで同じキーに違う値がある：E001：', out)
+        self.assertIn("'新しい'（src/main/resources/messages.properties:2）", out)
+        code, out = self.small('古い', messages='E001=古い\n', messagesOrder='E001=新しい\n')
+        self.assertEqual(code, 1, out)
+        self.assertIn('messagesOrder.properties:1', out)
+        self.assertEqual(self.small('古い', messages='E001=古い\nE001=古い\n')[0], 0, 'the same value twice is harmless')
+        code, out = self.small('古い', messages='E001=古い\nspring.a=1\nspring.a=2\n')
+        self.assertEqual(code, 0, out)
+
+    def test_translations_may_differ_but_not_within_one_language(self):
+        files = {'messages': 'E001=名前\n', 'messages_en': 'E001=Name\n', 'messages_zh_CN': 'E001=姓名\n'}
+        code, out = self.small('名前', **files)
+        self.assertEqual(code, 0, out)
+        code, out = self.small('名前', **{**files, 'messages_en': 'E001=Name\nE001=Title\n'})
+        self.assertEqual(code, 1, out)
+        self.assertIn("'Title'（src/main/resources/messages_en.properties:2）", out)
+
+    def test_numbered_placeholders_must_be_the_same_arguments_in_the_same_order(self):
+        for design, value, expected in (('{0} は {1} 以内', '{1} は {0} 以内', 1), ('{0} は {1} 以内', '{0} は {0} 以内', 1),
+                                        ('{0} は {1} 以内', '{0} は {1,number,#} 以内', 0),
+                                        ('{項目} は {上限} 以内', '{1} は {0} 以内', 0), ('{項目} は {1} 以内', '{0} は {2} 以内', 1)):
+            with self.subTest(design=design, value=value):
+                code, out = self.small(design, messages=f'E001={value}\n')
+                self.assertEqual(code, expected, out)
+
     def test_properties_escapes_and_continuation_lines(self):
         self.assertEqual(spec_sync.properties_unescape('x\\u3042\\ty\\\\z\\n'), 'x\u3042\ty\\z\n')
         self.write('src/main/resources/messages.properties', 'E001=\\u540d\\u524d\\u3092\\\n    \u5165\u529b\u3057\u3066\u304f\u3060\u3055\u3044\n')

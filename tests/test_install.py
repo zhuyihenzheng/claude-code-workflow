@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -287,12 +288,12 @@ class InstallTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             install.main(['project', str(ROOT)])
 
-    def doctor(self):
-        return {message: level for level, message in install.doctor(self.target)}
+    def doctor(self, run_checks=True, policy=None):
+        return {message: level for level, message in install.doctor(self.target, run_checks, policy)}
 
     def test_doctor_fails_on_a_fresh_install_until_placeholders_are_filled(self):
         run('project', self.target, '--apply')
-        code, out, _ = run('doctor', self.target)
+        code, out, _ = run('doctor', self.target, '--run-checks')
         self.assertEqual(code, 1)
         self.assertRegex(out, r'fail\s+AGENTS\.md: \d+ TODO placeholder')
         self.assertRegex(out, r'warn\s+\.claude/skills/spring-endpoint/SKILL\.md')
@@ -300,7 +301,7 @@ class InstallTests(unittest.TestCase):
         self.assertRegex(out, r'ok\s+\.github/instructions/ matches')
         for path in (self.target / 'AGENTS.md', self.target / '.claude/skills/spring-endpoint/SKILL.md'):
             path.write_text(path.read_text(encoding='utf-8').replace('<!-- TODO', '<!-- done'), encoding='utf-8')
-        code, out, _ = run('doctor', self.target)
+        code, out, _ = run('doctor', self.target, '--run-checks')
         self.assertEqual(code, 0, out)
         self.assertIn('fail: 0', out)
         self.assertRegex(out, r'warn\s+docs/feature-map/ has no feature files')
@@ -317,7 +318,7 @@ class InstallTests(unittest.TestCase):
         (self.target / 'config/spec-sync.json').write_text(json.dumps({'checks': [
             {'id': 'm', 'design': {'file': 'docs/msg.md', 'key': 'ID', 'value': '文言'},
              'code': {'files': ['messages.properties'], 'pattern': '^(?P<key>\\w+)=(?P<value>.*)$'}}]}), encoding='utf-8')
-        code, out, _ = run('doctor', self.target)
+        code, out, _ = run('doctor', self.target, '--run-checks')
         self.assertRegex(out, r'ok\s+knowledge: OK')
         self.assertRegex(out, r'ok\s+spec_sync: OK')
         self.assertRegex(out, r'ok\s+ArchitectureTest\.java defines the 3 ArchUnit rule\(s\)')
@@ -331,6 +332,17 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(len(warnings), len(remote), warnings)
         for name in remote:
             self.assertTrue(any(f"'{name}' is a remote service" in line for line in warnings), warnings)
+
+    def test_doctor_reports_missing_claude_entry_and_malformed_settings(self):
+        run('project', self.target, '--apply')
+        (self.target / 'CLAUDE.md').unlink()
+        (self.target / '.mcp.json').write_text('{"mcpServers": ["example"]}', encoding='utf-8')
+        (self.target / '.claude/settings.json').write_text('{"permissions": {"allow": 3}}', encoding='utf-8')
+        code, out, _ = run('doctor', self.target, '--run-checks')
+        self.assertEqual(code, 1)
+        for filename in ('CLAUDE.md', '.mcp.json', '.claude/settings.json'):
+            self.assertRegex(out, r'fail\s+' + re.escape(filename))
+        self.assertIn('guard passes', out)
 
     def test_doctor_reports_drift_and_risky_configuration(self):
         run('project', self.target, '--apply')
@@ -428,9 +440,79 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.doctor()['.github/CODEOWNERS still has the @OWNER placeholder'], 'fail')
         owners.write_text(example.replace('@OWNER', '@org/leads'), encoding='utf-8')
         self.assertEqual(self.doctor()['.github/CODEOWNERS covers config/guard/'], 'ok')
+        for text, level in (('/config/guard/\n', 'fail'), ('/config/guard/ # @org/leads\n', 'fail'), ('/config/guard/ leads\n', 'fail'),
+                            ('* @org/leads\n/config/\n', 'fail'), ('/config/guard/ @org/leads\n/config/guard/allow.json\n', 'fail'),
+                            ('*\n/config/guard/ lead@example.com\n', 'ok'), ('* @org/leads # everyone\n', 'ok')):
+            with self.subTest(text=text):
+                owners.write_text(text, encoding='utf-8')
+                found = [lv for m, lv in self.doctor().items() if m.startswith('.github/CODEOWNERS')]
+                self.assertEqual(found, [level])
         owners.write_text('/src/ @org/devs\n', encoding='utf-8')
         self.assertTrue(any(m.startswith('.github/CODEOWNERS has no owner for /config/guard/') and lv == 'warn'
                             for m, lv in self.doctor().items()))
+
+    def test_doctor_runs_nothing_from_the_project_unless_asked(self):
+        run('project', self.target, '--apply')
+        for path in (self.target / 'AGENTS.md', self.target / '.claude/skills/spring-endpoint/SKILL.md'):
+            path.write_text(path.read_text(encoding='utf-8').replace('<!-- TODO', '<!-- done'), encoding='utf-8')
+        (self.target / 'docs/knowledge/glossary.md').write_text('| 用語 | 意味 |\n|---|---|\n| 注文 | 登録 |\n', encoding='utf-8')
+        (self.target / 'config/spec-sync.json').write_text('{"checks": [{"id": "m"}]}', encoding='utf-8')
+        names = ('sync_rules', 'guard', 'knowledge_check', 'spec_sync')
+        for name in names:
+            (self.target / f'scripts/{name}.py').write_text(
+                f"import pathlib\npathlib.Path(__file__).with_name('{name}.ran').touch()\n", encoding='utf-8')
+        code, out, _ = run('doctor', self.target)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(list(self.target.rglob('*.ran')), [])
+        for name in names:
+            self.assertRegex(out, rf'skip\s+not checked: .*scripts/{name}\.py')
+        self.assertNotIn('guard passes', out)
+        self.assertIn('skip: 4', out)
+        self.assertIn('not a full pass', out)
+        _, out, _ = run('doctor', self.target, '--run-checks')
+        self.assertEqual({p.stem for p in self.target.rglob('*.ran')}, set(names))
+        self.assertIn('skip: 0', out)
+
+    def company(self):
+        return {m.removeprefix('company policy: '): lv for lv, m in install.doctor(self.target, policy='company')
+                if m.startswith('company policy: ')}
+
+    def test_company_policy_requires_the_security_switches(self):
+        self.assertEqual(sum(lv == 'fail' for lv in self.company().values()), 3, 'no settings at all')
+        settings = self.target / '.claude/settings.json'
+        settings.parent.mkdir(exist_ok=True)
+        good = {'permissions': {'disableBypassPermissionsMode': 'disable'}, 'disableClaudeAiConnectors': True, 'enableArtifact': False}
+        settings.write_text(json.dumps(good), encoding='utf-8')
+        self.assertEqual(set(self.company().values()), {'ok'})
+        self.assertFalse(any(m.startswith('company policy') for m in self.doctor()), 'only on request')
+        for bad, name in (({**good, 'permissions': {}}, 'permissions.disableBypassPermissionsMode'),
+                          ({**good, 'disableClaudeAiConnectors': False}, 'disableClaudeAiConnectors'),
+                          ({**good, 'enableArtifact': 0}, 'enableArtifact')):
+            with self.subTest(name=name):
+                settings.write_text(json.dumps(bad), encoding='utf-8')
+                failed = [m for m, lv in self.company().items() if lv == 'fail']
+                self.assertEqual(len(failed), 1, failed)
+                self.assertIn(f'must set {name} to', failed[0])
+        settings.write_text(json.dumps(good), encoding='utf-8')
+        local = self.target / '.claude/settings.local.json'
+        local.write_text('{"enableArtifact": true}', encoding='utf-8')
+        self.assertEqual(self.company()['.claude/settings.local.json overrides enableArtifact with true'], 'fail')
+        local.write_text('{broken', encoding='utf-8')
+        self.assertIn('fail', self.company().values())
+
+    def test_company_policy_rejects_remote_mcp_servers(self):
+        path = self.target / '.mcp.json'
+        for config, remote in (({'type': 'http', 'url': 'https://mcp.example.com/mcp'}, True),
+                               ({'type': 'http', 'url': '${MCP_URL}'}, True),
+                               ({'command': 'npx', 'args': ['-y', 'mcp-remote@1.0.0', 'https://mcp.example.com/sse']}, True),
+                               ({'type': 'http', 'url': 'http://localhost:3000/mcp'}, False),
+                               ({'command': 'npx', 'args': ['-y', '@playwright/mcp@0.0.85', '--isolated']}, False)):
+            with self.subTest(config=config):
+                path.write_text(json.dumps({'mcpServers': {'x': config}}), encoding='utf-8')
+                found = [m for m, lv in self.company().items() if 'MCP' in m and lv == 'fail']
+                self.assertEqual(bool(found), remote, found)
+                if remote:
+                    self.assertIn("'x' is a remote service", found[0])
 
     def test_doctor_flags_tracked_local_files_and_writes_nothing(self):
         git = shutil.which('git')
@@ -439,11 +521,14 @@ class InstallTests(unittest.TestCase):
         run('project', self.target, '--apply')
         (self.target / '.env').write_text('SECRET=x\n', encoding='utf-8')
         (self.target / '.env.example').write_text('SECRET=\n', encoding='utf-8')
+        (self.target / 'web module').mkdir()
+        (self.target / 'web module/.env.local').touch()
+        (self.target / 'web module/.env.example').touch()
         subprocess.run([git, 'init', '-q', str(self.target)], check=True, capture_output=True)
-        subprocess.run([git, '-C', str(self.target), 'add', '-f', '.env', '.env.example'], check=True, capture_output=True)
+        subprocess.run([git, '-C', str(self.target), 'add', '-f', '.env', '.env.example', 'web module'], check=True, capture_output=True)
         before = {p: p.read_bytes() for p in self.target.rglob('*') if p.is_file() and '.git' not in p.parts}
         found = self.doctor()
-        self.assertEqual(found["tracked by git but must stay local: ['.env']"], 'fail')
+        self.assertEqual(found["tracked by git but must stay local: ['.env', 'web module/.env.local']"], 'fail')
         self.assertEqual(before, {p: p.read_bytes() for p in self.target.rglob('*') if p.is_file() and '.git' not in p.parts})
         self.assertEqual(install.doctor(self.target / 'scripts')[0][0], 'fail', 'a directory without AGENTS.md')
 

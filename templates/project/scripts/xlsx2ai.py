@@ -15,8 +15,9 @@
 同じ名前のブック（a.xlsx と a.xlsm、大文字・小文字だけが異なる名前）は、出力先を
 <book>-xlsx / <book>-xlsm として区別する。それでも重複する場合は終了コード 2 を返す。
 
-変換はローカルで行い、モデルのトークンは消費しない。SHA-256 が変わったブックだけを
-再変換し、削除されたブックの出力も削除する。--check は書き込まずに古い出力を報告し、
+変換はローカルで行い、モデルのトークンは消費しない。原本が更新された場合や生成ファイルが欠けた場合は
+該当するブックを再変換し、削除されたブックの出力も削除する。出力ディレクトリに生成物ではないファイル（人が置いた
+メモなど）がある場合は、そのブックを置き換えも削除もせず、ファイル名を示して終了コード 2 を返す。--check は書き込まずに古い出力を報告し、
 古いものがあれば終了コード 1 を返す（CI 用）。
 
 依存：pip install "exstruct==0.9.1" "excel2md==2.3.0"
@@ -26,12 +27,13 @@ import hashlib
 import importlib.util
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -45,6 +47,8 @@ TOOL_CODE = {
 }
 # Bump when the output layout changes so every book is regenerated.
 FORMAT_VERSION = 3
+GENERATED_LAYOUT = re.compile(r'index\.md|sheets/[^/]+\.(?:md|json)|flows/[^/]+\.mmd|media/[^/]+')
+OS_FILES = {'.DS_Store', 'Thumbs.db', 'desktop.ini'}
 
 
 class ConversionError(RuntimeError):
@@ -389,82 +393,143 @@ def write_root_index(out, manifest):
 
 
 def load_manifest(out):
-    try:
-        data = json.loads((out / MANIFEST).read_text(encoding='utf-8'))
-        if data.get('format') == FORMAT_VERSION and isinstance(data.get('books'), dict):
-            return data
-    except (OSError, ValueError):
-        pass
-    return {'format': FORMAT_VERSION, 'books': {}}
+    path = out / MANIFEST
+    if not path.exists():
+        if (out / 'index.md').exists():
+            raise ConversionError(f'{path} がありません。既存の index.md を保護するため、別の出力先を指定してください。')
+        return {'format': FORMAT_VERSION, 'books': {}}
+    data = json.loads(path.read_text(encoding='utf-8'))
+    if not isinstance(data, dict) or not isinstance(data.get('books'), dict):
+        raise ConversionError(f'{path} の形式が不正です')
+    return data
+
+
+def unmanaged_files(dest, entry):
+    """Files in a book's output directory that this script did not write, so replacing or removing it would lose them."""
+    files = entry.get('files') if isinstance(entry, dict) else None
+    known = {unicodedata.normalize('NFC', f) for f in files} if isinstance(files, list) and all(isinstance(f, str) for f in files) else None
+    extra = []
+    for path in sorted(dest.rglob('*')) if dest.is_dir() else []:
+        if (path.is_dir() and not path.is_symlink()) or path.name in OS_FILES:
+            continue
+        rel = path.relative_to(dest).as_posix()
+        # Manifests written before "files" existed: fall back to the layout convert() produces.
+        managed = unicodedata.normalize('NFC', rel) in known if known is not None else bool(GENERATED_LAYOUT.fullmatch(rel))
+        if not managed or path.is_symlink():
+            extra.append(rel)
+    return extra
+
+
+def validate_destinations(out, books, previous):
+    # Each book owns an entire directory (including when a deleted book is cleaned up).
+    keys = set(books) | set(previous)
+    folded = {key.casefold() for key in keys}
+    for key in sorted(keys):
+        rel = PurePosixPath(key)
+        if (not rel.parts or rel.as_posix() != key or '..' in rel.parts or rel.is_absolute()
+                or PureWindowsPath(key).anchor or '\\' in key or rel.parts[0].casefold() in ('index.md', MANIFEST)):
+            raise ConversionError(f'不正な出力先：{key!r}')
+        if any(parent.as_posix().casefold() in folded for parent in rel.parents):
+            raise ConversionError(f'ブックの出力先が入れ子になっています：{key}。別の出力先を指定するか原本名を変更してください。')
+        dest = out / key
+        if any((out / part).is_symlink() for part in (rel, *rel.parents)):
+            raise ConversionError(f'出力先にシンボリックリンクがあります：{dest}')
+        if dest.exists() and (key not in previous or not dest.is_dir()):
+            raise ConversionError(f'管理対象外の出力先があります：{dest}。別の出力先を指定してください。')
+    if len(keys) != len(folded):
+        raise ConversionError('大文字・小文字だけが異なる出力先があります。別の出力先を指定してください。')
 
 
 def run(src, out, check=False, extract_media=False, log=print):
-    src, out = Path(src), Path(out)
+    src, out = Path(src).resolve(), Path(out).resolve()
     if not src.is_dir():
         raise ConversionError(f'入力ディレクトリがありません：{src}')
+    if src.is_relative_to(out):
+        raise ConversionError('出力先に入力ディレクトリ自身やその親は指定できません')
+    for name in (MANIFEST, 'index.md'):
+        if (out / name).is_symlink():
+            raise ConversionError(f'出力先にシンボリックリンクがあります：{out / name}')
     manifest = load_manifest(out)
-    books = book_keys(src, find_books(src))
+    books = book_keys(src, [p for p in find_books(src) if not p.is_relative_to(out)])
+    validate_destinations(out, books, manifest['books'])
     stale, failures = [], []
     for key, path in books.items():
         digest = sha256(path)
         entry = manifest['books'].get(key)
-        if entry and entry['sha256'] == digest and (out / key / 'index.md').is_file() \
-                and (not extract_media or entry.get('media_extracted') or not entry.get('media')):
+        if (manifest.get('format') == FORMAT_VERSION and isinstance(entry, dict) and entry.get('sha256') == digest
+                and isinstance(entry.get('files'), list) and entry['files'] and all((out / key / file).is_file() for file in entry['files'])
+                and (not extract_media or entry.get('media_extracted') or not entry.get('media'))):
             continue
         stale.append(key)
         if check:
             log(f'古い出力：{path}')
             continue
         dest = out / key
-        tmp = out / f'.{PurePosixPath(key).name}.tmp'
-        shutil.rmtree(tmp, ignore_errors=True)
-        try:
-            summary = convert(path, tmp, extract_media)
-            write_book_index(tmp, path.relative_to(src).as_posix(), summary)
-        except Exception as error:  # one broken book must not block the others
-            shutil.rmtree(tmp, ignore_errors=True)
-            reason = error if isinstance(error, ConversionError) else f'{type(error).__name__}: {error}'
+        extra = unmanaged_files(dest, entry)
+        if extra:
             failures.append(key)
-            log(f'失敗：{path}：{reason}')
+            log(f'失敗：{path}：{dest} に生成物ではないファイルがあります（{", ".join(extra)}）。'
+                '置き換えると消えるため、前回の出力のまま残しました。別の場所に移してから再実行してください')
             continue
-        # 前回の出力は、新しい出力に置き換わるまで消さない（Windows で開いているファイルがあると rename が失敗する）。
-        backup = out / f'.{PurePosixPath(key).name}.old'
-        try:
-            shutil.rmtree(backup, ignore_errors=True)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            if dest.exists():
-                dest.rename(backup)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=dest.parent, ignore_cleanup_errors=True) as staging:
+            tmp = Path(staging) / 'book'
             try:
-                tmp.rename(dest)
-            except OSError:
-                if backup.exists():
-                    backup.rename(dest)
-                raise
-        except OSError as error:
-            shutil.rmtree(tmp, ignore_errors=True)
-            failures.append(key)
-            kept = f'前回の出力は {backup} にあります' if backup.exists() and not dest.exists() else '前回の出力はそのままです'
-            log(f'失敗：{path}：出力を置き換えられません（{error}）。{kept}')
-            continue
-        shutil.rmtree(backup, ignore_errors=True)
+                summary = convert(path, tmp, extract_media)
+                write_book_index(tmp, path.relative_to(src).as_posix(), summary)
+                files = sorted(p.relative_to(tmp).as_posix() for p in tmp.rglob('*') if p.is_file())
+            except Exception as error:  # one broken book must not block the others
+                reason = error if isinstance(error, ConversionError) else f'{type(error).__name__}: {error}'
+                failures.append(key)
+                log(f'失敗：{path}：{reason}')
+                continue
+            # 前回の出力は、新しい出力に置き換わるまで消さない（Windows で開いているファイルがあると rename が失敗する）。
+            backup = Path(staging) / 'previous'
+            try:
+                if dest.is_dir():
+                    dest.rename(backup)
+                try:
+                    tmp.rename(dest)
+                except OSError:
+                    if backup.exists():
+                        backup.rename(dest)
+                    raise
+            except OSError as error:
+                failures.append(key)
+                kept = '前回の出力はそのままです' if dest.is_dir() else '前回の出力を戻せませんでした。再実行してください'
+                log(f'失敗：{path}：出力を置き換えられません（{error}）。{kept}')
+                continue
         manifest['books'][key] = {
-            'source': path.relative_to(src).as_posix(), 'sha256': digest,
+            'source': path.relative_to(src).as_posix(), 'sha256': digest, 'files': files,
             'sheet_count': len(summary['sheets']), 'chars': sum(r['md_chars'] for r in summary['sheets']),
             'flows': summary['flows'], 'media': summary['media'], 'media_extracted': extract_media,
         }
         log(f"変換：{path} → {dest}（{len(summary['sheets'])} シート、フロー {len(summary['flows'])}）")
-    removed = sorted(set(manifest['books']) - set(books))
-    for key in removed:
+    removed = []
+    for key in sorted(set(manifest['books']) - set(books)):
         stale.append(key)
         if check:
             log(f'原本のない出力：{out / key}')
             continue
-        shutil.rmtree(out / key, ignore_errors=True)
+        extra = unmanaged_files(out / key, manifest['books'][key])
+        if extra:
+            failures.append(key)
+            log(f'失敗：原本はありませんが、{out / key} に生成物ではないファイルがあるため削除しません（{", ".join(extra)}）。'
+                '別の場所に移してから再実行してください')
+            continue
+        if (out / key).is_dir():
+            shutil.rmtree(out / key)
         del manifest['books'][key]
+        removed.append(key)
         log(f'削除：{out / key}')
+    missing_index = not (out / 'index.md').is_file()
     if check:
-        return 1 if stale else 0
-    if len(stale) > len(failures) or not (out / 'index.md').is_file():
+        if missing_index:
+            log(f"目次がありません：{out / 'index.md'}")
+        return 1 if stale or missing_index else 0
+    if len(stale) > len(failures) or missing_index:
+        if not failures:
+            manifest['format'] = FORMAT_VERSION
         out.mkdir(parents=True, exist_ok=True)
         write_root_index(out, manifest)
         (out / MANIFEST).write_text(json.dumps(manifest, ensure_ascii=False, indent=1, sort_keys=True) + '\n',
@@ -486,7 +551,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         return run(args.src, args.out, check=args.check, extract_media=args.extract_media)
-    except ConversionError as error:
+    except (ConversionError, OSError, ValueError) as error:
         print(f'エラー：{error}', file=sys.stderr)
         return 2
 

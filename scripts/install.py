@@ -7,7 +7,7 @@ Existing files are never overwritten:
 * missing file             -> create (byte-for-byte copy)
 * identical file           -> skip
 * settings.json / .mcp.json -> merge (union of permission rules, add missing
-  MCP servers; existing values win, ``hooks`` is never added)
+  MCP servers and hardening switches; existing values win, ``hooks`` is never added)
 * .gitignore               -> merge (missing lines go first, so existing rules,
   which git reads later, keep precedence)
 * .gitattributes           -> merge (missing lines are appended)
@@ -26,7 +26,12 @@ Existing files are never overwritten:
 ``doctor`` checks a project that already has the templates: placeholders left in
 AGENTS.md, the CLAUDE.md import, permission rules, MCP servers, generated Copilot
 instructions, the guard checks and the rules AGENTS.md says guard, ArchUnit and
-PMD enforce, the feature map, and tracked secrets. It only reads.
+PMD enforce, the feature map, and tracked secrets. It only reads files and runs
+nothing from the project, so it is safe on a project you have not reviewed; what it
+therefore could not check is listed as ``skip``. ``--run-checks`` also runs the
+project's own scripts (sync_rules, guard, knowledge_check, spec_sync).
+``--policy company`` adds the company edition's requirements: the security switches
+in .claude/settings.json and no remote MCP server.
 
 Exit code: 0 on success, 1 if a file could not be written or ``doctor`` found a failure.
 
@@ -34,7 +39,7 @@ Usage:
     python3 scripts/install.py project /path/to/project [--apply] [--diff] [--with-workflows] [--with-screen-tests] [--with-archunit]
                                       [--with-copilot-cloud-agent]
     python3 scripts/install.py user [--claude-dir ~/.claude] [--apply] [--diff]
-    python3 scripts/install.py doctor /path/to/project
+    python3 scripts/install.py doctor /path/to/project [--run-checks] [--policy company]
 """
 import argparse
 import difflib
@@ -45,6 +50,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT_TEMPLATES = ROOT / 'templates/project'
@@ -63,6 +69,8 @@ COPILOT_CLOUD_AGENT = '.github/workflows/copilot-setup-steps.yml.example'
 POM_SNIPPET = 'config/quality/pom-snippet.xml'
 KINDS = ('create', 'merge', 'skip', 'conflict', 'optional', 'error')
 PERMISSION_LISTS = ('allow', 'deny', 'ask')
+# Top-level switches the company edition turns off; added when absent, never overwritten.
+HARDENING_KEYS = ('disableClaudeAiConnectors', 'enableArtifact')
 IGNORED_PARTS = {'__pycache__'}
 
 
@@ -83,6 +91,15 @@ def dump_json(data):
     return json.dumps(data, indent=2, ensure_ascii=False) + '\n'
 
 
+def string_list(obj, key, label):
+    values = obj.get(key, [])
+    if not isinstance(values, list):
+        raise ValueError(f'"{label}" is not a list')
+    if not all(isinstance(value, str) for value in values):
+        raise ValueError(f'"{label}" contains non-string entries')
+    return values
+
+
 def merge_settings(existing, template):
     merged = dict(existing)
     notes = []
@@ -95,11 +112,7 @@ def merge_settings(existing, template):
         permissions = dict(current or {})
         for key in PERMISSION_LISTS:
             wanted = template['permissions'].get(key, [])
-            have = permissions.get(key, [])
-            if not isinstance(have, list):
-                raise ValueError(f'"permissions.{key}" is not a list')
-            if not all(isinstance(rule, str) for rule in have):
-                raise ValueError(f'"permissions.{key}" contains non-string rules')
+            have = string_list(permissions, key, f'permissions.{key}')
             added = [rule for rule in wanted if rule not in have]
             if added:
                 permissions[key] = have + added
@@ -110,7 +123,18 @@ def merge_settings(existing, template):
                     notes.append(f'existing allow also contains {key} rule {rule!r}; review it')
         broad = [r for r in allowed if re.search(r'mvnw(\.cmd)?(:| )\*\)$', r.strip())]
         notes.extend(f'broad rule {r!r} also allows deploy/arbitrary goals; consider removing' for r in sorted(broad))
+        # Scalar permission keys (e.g. disableBypassPermissionsMode): add when absent, existing value wins.
+        for key, value in template['permissions'].items():
+            if key not in PERMISSION_LISTS and key not in permissions:
+                permissions[key] = value
+            elif key not in PERMISSION_LISTS and permissions[key] != value:
+                notes.append(f'"permissions.{key}" differs from template; kept existing')
         merged['permissions'] = permissions
+    for key in HARDENING_KEYS:
+        if key in template and key not in merged:
+            merged[key] = template[key]
+        elif key in template and merged[key] != template[key]:
+            notes.append(f'{key!r} differs from template; kept existing')
     if 'mcpServers' in template:
         current = merged.get('mcpServers')
         if current is not None and not isinstance(current, dict):
@@ -281,8 +305,83 @@ def report(actions, applied, out=None, show_diff=False):
                 print('\n' + diff, file=out)
 
 
-def doctor(target):
-    """Read-only health check of an adopted project. Returns [(level, message)], level in ok/warn/fail."""
+# Settings the company edition requires, and why (docs/security-review.ja.md on the company branch).
+COMPANY_SETTINGS = (
+    (('permissions', 'disableBypassPermissionsMode'), 'disable', 'the mode that skips every permission prompt'),
+    (('disableClaudeAiConnectors',), True, 'claude.ai connectors (mail, drive, ...)'),
+    (('enableArtifact',), False, 'publishing pages to claude.ai'),
+)
+LOCAL_HOSTS = {'localhost', '127.0.0.1', '::1'}
+
+
+def nested(data, keys):
+    for key in keys:
+        data = data.get(key) if isinstance(data, dict) else None
+    return data
+
+
+def remote_url(config):
+    """The non-local URL an MCP server talks to: its own, or one handed to a local bridge such as mcp-remote."""
+    args = config.get('args')
+    for value in [config.get('url'), *(args if isinstance(args, list) else [])]:
+        for url in re.findall(r'(?:https?|wss?)://[^\s"\']+', value) if isinstance(value, str) else []:
+            try:
+                host = urlsplit(url).hostname
+            except ValueError:
+                host = None
+            if host not in LOCAL_HOSTS:
+                return url
+    # A URL that is only a ${VARIABLE} cannot be shown to be local.
+    url = config.get('url')
+    return str(url) if url and not re.match(r'(?:https?|wss?)://', str(url)) else None
+
+
+def doctor_company(target, add):
+    """Requirements of the company edition. Managed settings are what enforces them; this finds projects that drifted."""
+    def load(rel):
+        path = target / rel
+        if not path.is_file():
+            return None
+        try:
+            data = json.loads(path.read_text(encoding='utf-8-sig', errors='replace'))
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            add('fail', f'company policy: {rel} cannot be read, so nothing in it was checked')
+            return None
+        return data
+
+    shared = load('.claude/settings.json') or {}
+    local = load('.claude/settings.local.json') or {}
+    for keys, required, what in COMPANY_SETTINGS:
+        name = '.'.join(keys)
+        value, override = nested(shared, keys), nested(local, keys)
+        # bool is an int in Python: compare the type too, so that 0 or 1 is not taken for false or true.
+        if type(value) is not type(required) or value != required:
+            add('fail', f'company policy: .claude/settings.json must set {name} to {json.dumps(required)} (found {json.dumps(value)}); '
+                        f'it turns off {what}')
+        elif override is not None and (type(override) is not type(required) or override != required):
+            add('fail', f'company policy: .claude/settings.local.json overrides {name} with {json.dumps(override)}')
+        else:
+            add('ok', f'company policy: {name} is {json.dumps(required)}')
+    mcp = load('.mcp.json')
+    servers = (mcp or {}).get('mcpServers', {})
+    if mcp is None and not (target / '.mcp.json').is_file():
+        add('ok', 'company policy: no project MCP server')
+    elif mcp is not None and isinstance(servers, dict):
+        remote = {name: remote_url(config) for name, config in sorted(servers.items()) if isinstance(config, dict)}
+        remote = {name: url for name, url in remote.items() if url}
+        for name in remote:
+            add('fail', f'company policy: MCP server {name!r} is a remote service and needs company approval: remove it from .mcp.json')
+        if not remote:
+            add('ok', 'company policy: no remote MCP server in .mcp.json')
+
+
+def doctor(target, run_checks=False, policy=None):
+    """Health check of an adopted project. Returns [(level, message)], level in ok/warn/fail/skip.
+
+    Runs nothing from the project unless run_checks is set; skip means "not checked", never "fine".
+    """
     findings = []
 
     def add(level, message):
@@ -302,7 +401,9 @@ def doctor(target):
         lines = len(agents.splitlines())
         add('warn' if lines >= 150 else 'ok', f'AGENTS.md: {lines} lines (budget: under 150, it is loaded into every session)')
     claude_md = text('CLAUDE.md')
-    if claude_md is not None:
+    if claude_md is None:
+        add('fail', 'CLAUDE.md is missing: the @AGENTS.md import is missing')
+    else:
         imported = '@AGENTS.md' in claude_md
         add('ok' if imported else 'fail', 'CLAUDE.md imports @AGENTS.md' if imported
             else 'CLAUDE.md exists without @AGENTS.md: Claude Code then ignores AGENTS.md')
@@ -315,12 +416,12 @@ def doctor(target):
         add('warn', '.claude/settings.json is missing: no shared permission rules')
     else:
         try:
-            settings = json.loads(raw)
-            permissions = settings.get('permissions') or {}
-            allow, deny = permissions.get('allow') or [], permissions.get('deny') or []
-        except (ValueError, AttributeError):
+            settings = json.loads(raw.lstrip('\ufeff'))
+            permissions = settings.get('permissions', {})
+            allow, deny, _ask = (string_list(permissions, key, f'permissions.{key}') for key in PERMISSION_LISTS)
+        except (ValueError, AttributeError) as error:
             settings = None
-            add('fail', '.claude/settings.json is not a valid settings object')
+            add('fail', f'.claude/settings.json is not a valid settings object: {error}')
         if settings is not None:
             broad = sorted(r for r in allow if isinstance(r, str) and re.search(r'mvnw(\.cmd)?(:| )\*\)$', r.strip()))
             add('warn' if broad else 'ok', f'broad Maven allow rule(s) {broad} also permit deploy and arbitrary goals'
@@ -334,51 +435,75 @@ def doctor(target):
     raw = text('.mcp.json')
     if raw is not None:
         try:
-            servers = json.loads(raw).get('mcpServers') or {}
-        except (ValueError, AttributeError):
-            servers = None
-            add('fail', '.mcp.json is not valid JSON')
-        for name, config in sorted((servers or {}).items()):
+            servers = json.loads(raw.lstrip('\ufeff')).get('mcpServers', {})
+            if not isinstance(servers, dict):
+                raise ValueError('mcpServers must be an object')
+        except (ValueError, AttributeError) as error:
+            servers = {}
+            add('fail', f'.mcp.json is not a valid MCP configuration: {error}')
+        for name, config in sorted(servers.items()):
             if not isinstance(config, dict):
+                add('fail', f'.mcp.json: server {name!r} must be an object')
                 continue
             if config.get('url'):
                 add('warn', f'MCP server {name!r} is a remote service: what is sent to it leaves the machine')
-            args = [a for a in config.get('args') or [] if isinstance(a, str)]
+            try:
+                args = string_list(config, 'args', f'mcpServers.{name}.args')
+            except ValueError as error:
+                add('fail', f'.mcp.json: {error}')
+                continue
             if config.get('command') == 'npx' and not any(re.search(r'@\d+\.\d+\.\d+', a) for a in args):
                 add('warn', f'MCP server {name!r} is started with npx without a pinned version')
 
     sync = target / 'scripts/sync_rules.py'
     if sync.is_file() and (target / '.claude/rules').is_dir():
-        result = subprocess.run([sys.executable, str(sync), str(target), '--check'], capture_output=True, text=True,
-                                encoding='utf-8', errors='replace')
-        add('ok' if result.returncode == 0 else 'fail', '.github/instructions/ matches .claude/rules/' if result.returncode == 0
-            else '.github/instructions/ is out of sync with .claude/rules/: run scripts/sync_rules.py')
+        if not run_checks:
+            not_run(add, 'sync_rules.py', 'whether .github/instructions/ matches .claude/rules/')
+        else:
+            result = subprocess.run([sys.executable, str(sync), str(target), '--check'], capture_output=True, text=True,
+                                    encoding='utf-8', errors='replace')
+            add('ok' if result.returncode == 0 else 'fail', '.github/instructions/ matches .claude/rules/' if result.returncode == 0
+                else '.github/instructions/ is out of sync with .claude/rules/: run scripts/sync_rules.py' if result.returncode == 1
+                else 'scripts/sync_rules.py stopped: ' + result.stderr.strip())
 
-    doctor_guard(target, agents, add)
-    doctor_knowledge(target, add)
+    doctor_guard(target, agents, add, run_checks)
+    doctor_knowledge(target, add, run_checks)
     doctor_structure(target, agents, add)
     doctor_codeowners(target, add)
+    if policy == 'company':
+        doctor_company(target, add)
 
     git = shutil.which('git')
     if git and (target / '.git').exists():
-        tracked = subprocess.run([git, '-C', str(target), 'ls-files', '--', '.claude/settings.local.json', 'CLAUDE.local.md',
-                                  '.env', '.env.*', ':(glob)**/.env'], capture_output=True, text=True).stdout.split()
-        tracked = sorted(t for t in tracked if not t.endswith('.env.example'))
-        add('fail' if tracked else 'ok', f'tracked by git but must stay local: {tracked}' if tracked
-            else 'no local settings or .env files are tracked by git')
+        result = subprocess.run([git, '-C', str(target), 'ls-files', '-z', '--', '.claude/settings.local.json', 'CLAUDE.local.md',
+                                 ':(glob)**/.env', ':(glob)**/.env.*'], capture_output=True)
+        if result.returncode:
+            add('fail', 'git ls-files failed: could not check tracked local files')
+        else:
+            tracked = sorted(os.fsdecode(p) for p in result.stdout.split(b'\0') if p and p.split(b'/')[-1] != b'.env.example')
+            add('fail' if tracked else 'ok', f'tracked by git but must stay local: {tracked}' if tracked
+                else 'no local settings or .env files are tracked by git')
     return findings
 
 
-def doctor_guard(target, agents, add):
+def not_run(add, script, what):
+    add('skip', f'not checked: {what} (--run-checks runs scripts/{script} of this project)')
+
+
+def doctor_guard(target, agents, add, run_checks):
     guard = target / 'scripts/guard.py'
     rules_path = target / 'config/guard/rules.json'
     if not guard.is_file() or not rules_path.is_file():
         add('warn', 'scripts/guard.py or config/guard/rules.json is missing: corrections stay prose that nothing enforces')
         return
-    result = subprocess.run([sys.executable, str(guard), '--root', str(target)], capture_output=True, text=True,
-                            encoding='utf-8', errors='replace', env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
-    last = (result.stdout.strip().splitlines() or result.stderr.strip().splitlines() or [''])[-1]
-    if result.returncode == 0:
+    result = None
+    if run_checks:
+        result = subprocess.run([sys.executable, str(guard), '--root', str(target)], capture_output=True, text=True,
+                                encoding='utf-8', errors='replace', env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
+        last = (result.stdout.strip().splitlines() or result.stderr.strip().splitlines() or [''])[-1]
+    if result is None:
+        not_run(add, 'guard.py', 'whether the code passes the guard rules')
+    elif result.returncode == 0:
         add('ok', 'guard passes: ' + last)
     elif result.returncode == 1:
         hint = ('; a person accepts existing violations with scripts/guard.py --init-baseline'
@@ -413,32 +538,39 @@ def run_script(target, script):
     return result.returncode, (lines[-1] if lines else '')
 
 
-def doctor_knowledge(target, add):
+def doctor_knowledge(target, add, run_checks):
     """Project knowledge (glossary, code map) is current, and design tables are checked against the code."""
-    knowledge = run_script(target, 'knowledge_check.py')
-    if knowledge is None:
+    present = (target / 'scripts/knowledge_check.py').is_file()
+    knowledge = run_script(target, 'knowledge_check.py') if run_checks else (0, None)
+    if not present:
         add('warn', 'scripts/knowledge_check.py is missing: nothing notices when docs/knowledge/ goes stale')
     elif knowledge[0] != 0:
         add('fail', f'docs/knowledge/ is out of date (run python3 scripts/knowledge_check.py): {knowledge[1]}')
     elif not any(p.name != 'README.md' for p in (target / 'docs/knowledge').glob('*.md')):
         add('warn', 'docs/knowledge/ has no glossary or code map yet: agents rediscover the code and the domain words '
                     'every task (the knowledge skill writes them back)')
+    elif not run_checks:
+        not_run(add, 'knowledge_check.py', 'whether docs/knowledge/ still matches the code')
     else:
         add('ok', knowledge[1])
     config = target / 'config/spec-sync.json'
-    sync = run_script(target, 'spec_sync.py')
-    if sync is None or not config.is_file():
+    if not config.is_file() or not (target / 'scripts/spec_sync.py').is_file():
         return
+    sync = run_script(target, 'spec_sync.py') if run_checks else None
     try:
         checks = json.loads(config.read_text(encoding='utf-8')).get('checks') or []
     except (ValueError, AttributeError):
         checks = None
-    if sync[0] != 0:
+    if sync is None and checks is None:
+        add('fail', 'config/spec-sync.json is not a valid object')
+    elif sync is not None and sync[0] != 0:
         add('fail', f'design documents and code disagree or config/spec-sync.json is broken '
                     f'(run python3 scripts/spec_sync.py): {sync[1]}')
     elif not checks:
         add('warn', 'config/spec-sync.json registers no design-to-code checks: a design change that misses the code '
                     '(or the reverse) is found only in review')
+    elif sync is None:
+        not_run(add, 'spec_sync.py', f'whether design documents and code agree ({len(checks)} check(s) registered)')
     else:
         add('ok', sync[1])
 
@@ -507,15 +639,32 @@ def doctor_codeowners(target, add):
         add('warn', 'no CODEOWNERS: changes to guard rules, the baseline and AI rules need no human approval '
                     '(see .github/CODEOWNERS.example; Copilot is not bound by .claude/settings.json)')
         return
-    rules = [line.split() for line in path.read_text(encoding='utf-8', errors='replace').splitlines()
-             if line.strip() and not line.lstrip().startswith('#')]
+    lines = (re.split(r'(?:^|\s)#', line, maxsplit=1)[0].split()
+             for line in path.read_text(encoding='utf-8', errors='replace').splitlines())
+    rules = [parts for parts in lines if parts]
     if any('@OWNER' in parts for parts in rules):
         add('fail', f'{path.relative_to(target).as_posix()} still has the @OWNER placeholder')
         return
-    covered = any(parts[0] in ('*', '/config/', '/config/guard/', 'config/guard/', '/config/guard/**') for parts in rules)
-    add('ok' if covered else 'warn', f'{path.relative_to(target).as_posix()} covers config/guard/' if covered
-        else f'{path.relative_to(target).as_posix()} has no owner for /config/guard/: guard rules and the baseline '
-             'can change without a required reviewer')
+    rel = path.relative_to(target).as_posix()
+    # The last matching line decides, and a line without an owner removes the owner set by an earlier one.
+    covering, unowned = None, []
+    for parts in rules:
+        pattern = parts[0].lstrip('/')
+        if parts[0] == '*' or pattern in ('**', 'config/', 'config/**', 'config/guard/', 'config/guard/**', 'config/guard'):
+            covering, unowned = parts, []
+        elif pattern.startswith('config/guard/'):
+            unowned = [p for p in unowned if p != parts[0]] + ([] if has_owner(parts) else [parts[0]])
+    if covering is None:
+        add('warn', f'{rel} has no owner for /config/guard/: guard rules and the baseline can change without a required reviewer')
+    elif not has_owner(covering) or unowned:
+        add('fail', f'{rel} lists {unowned[0] if unowned else covering[0]} without an owner (@user, @org/team or an email address): '
+                    'nobody has to approve changes to it')
+    else:
+        add('ok', f'{rel} covers config/guard/')
+
+
+def has_owner(parts):
+    return any(re.fullmatch(r'@[\w.-]+(?:/[\w.-]+)?|[^@\s]+@[^@\s]+', owner) for owner in parts[1:])
 
 
 def main(argv=None):
@@ -533,8 +682,12 @@ def main(argv=None):
                          help='also install src/test/java/ArchitectureTest.java (needs the dependency in config/quality/pom-snippet.xml)')
     project.add_argument('--with-workflows', action='store_true',
                          help='also install .github/workflows/ (they need secrets and repository permissions)')
-    check = sub.add_parser('doctor', help='check a project that already has the templates (read-only)')
+    check = sub.add_parser('doctor', help='check a project that already has the templates (read-only, runs nothing from it)')
     check.add_argument('target', type=Path)
+    check.add_argument('--run-checks', action='store_true',
+                       help="also run the project's own scripts (sync_rules, guard, knowledge_check, spec_sync); use it on a project you trust")
+    check.add_argument('--policy', choices=('company',),
+                       help='company: also require the security switches of the company edition and no remote MCP server')
     for p in (project, user):
         p.add_argument('--apply', action='store_true', help='write changes (default: dry run)')
         p.add_argument('--diff', action='store_true', help='print a unified diff for every conflict')
@@ -544,11 +697,13 @@ def main(argv=None):
         target = args.target.expanduser().resolve()
         if not target.is_dir():
             parser.error(f'target is not a directory: {target}')
-        findings = doctor(target)
+        findings = doctor(target, args.run_checks, args.policy)
         for level, message in findings:
             print(f'{level:<4}  {message}')
-        counts = {level: sum(found == level for found, _ in findings) for level in ('ok', 'warn', 'fail')}
+        counts = {level: sum(found == level for found, _ in findings) for level in ('ok', 'warn', 'fail', 'skip')}
         print('\n' + ', '.join(f'{level}: {count}' for level, count in counts.items()))
+        if counts['skip']:
+            print(f'{counts["skip"]} check(s) did not run (skip), so this is not a full pass: add --run-checks for a project you trust')
         return 1 if counts['fail'] else 0
 
     if args.scope == 'project':

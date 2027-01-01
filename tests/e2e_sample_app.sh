@@ -11,7 +11,7 @@ set -euo pipefail
 export LC_ALL=C.UTF-8 LANG=C.UTF-8
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="${RUNNER_TEMP:-$(mktemp -d)}/sample-app"
+WORK="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/workflow-sample.XXXXXXXX")/sample-app"
 OUT="${E2E_OUTPUT:-$REPO/e2e-output}"
 APP_PID=""
 
@@ -25,7 +25,25 @@ trap cleanup EXIT
 
 step() { printf '\n=== %s\n' "$*"; }
 
-rm -rf "$WORK" && mkdir -p "$OUT" && cp -R "$REPO/tests/fixtures/sample-app" "$WORK"
+# The screen-test framework is a private repository while this repository's CI logs and artifacts are public.
+# Whatever it prints or generates stays in PRIVATE; the log gets only our own checks and its exit code.
+PRIVATE="$(dirname "$WORK")/private"
+mkdir -p "$PRIVATE"
+private() {
+  local log="$PRIVATE/$1" code=0
+  shift
+  "$@" > "$log" 2>&1 || code=$?
+  if [ "$code" -ne 0 ]; then
+    if [ -n "${CI:-}" ]; then
+      echo "exit $code: $* (output withheld: private framework, public log; run this script locally to see it)" >&2
+    else
+      cat "$log" >&2
+    fi
+  fi
+  return "$code"
+}
+
+mkdir -p "$OUT" && cp -R "$REPO/tests/fixtures/sample-app" "$WORK"
 cd "$WORK"
 
 step "Generate Maven Wrapper"
@@ -47,8 +65,11 @@ step "guard: a mapper injected into a controller and a scriptlet fail with their
 CONTROLLER=src/main/java/com/example/demo/OrderController.java
 RESULT_JSP=src/main/webapp/WEB-INF/jsp/fragments/order-result.jsp
 cp "$CONTROLLER" "$OUT/OrderController.java.orig" && cp "$RESULT_JSP" "$OUT/order-result.jsp.orig"
-sed -i -e 's/^import jakarta.servlet.http.HttpServletResponse;/import com.example.demo.mapper.OrderMapper;\n&/' \
-  -e 's/^public class OrderController {/&\n    @Autowired\n    private OrderMapper orderMapper;/' "$CONTROLLER"
+sed -i.bak -e 's/^import jakarta.servlet.http.HttpServletResponse;/import com.example.demo.mapper.OrderMapper;\
+&/' \
+  -e 's/^public class OrderController {/&\
+    @Autowired\
+    private OrderMapper orderMapper;/' "$CONTROLLER"
 printf '%s\n' '<p><%= request.getParameter("name") %></p>' >> "$RESULT_JSP"
 set +e
 python scripts/guard.py > "$OUT/guard-fail.txt"
@@ -81,8 +102,11 @@ step "ArchUnit: a same-package repository used by the controller passes guard bu
 cp "$CONTROLLER" "$OUT/OrderController.java.orig"
 printf '%s\n' 'package com.example.demo;' '' 'class OrderRepository {' '    void save(String name) {' '    }' '}' \
   > src/main/java/com/example/demo/OrderRepository.java
-sed -i -e 's/^public class OrderController {/&\n\n    private final OrderRepository repository = new OrderRepository();/' \
-  -e 's/^        return "fragments\/order-result";/        repository.save(name);\n&/' "$CONTROLLER"
+sed -i.bak -e 's/^public class OrderController {/&\
+\
+    private final OrderRepository repository = new OrderRepository();/' \
+  -e 's/^        return "fragments\/order-result";/        repository.save(name);\
+&/' "$CONTROLLER"
 python scripts/guard.py > "$OUT/guard-same-package.txt"
 set +e
 ./mvnw -B test -Dtest=ArchitectureTest > "$OUT/archunit-fail.txt" 2>&1
@@ -168,23 +192,29 @@ done < "$OUT/feature-map-recipes.txt"
 test -f target/evidence/S01/S01-1.png && test -f target/evidence/S01/S01-2.png && test -f target/evidence/S01/S01-3.png
 cp -R target/evidence "$OUT/feature-map-evidence"
 
+if [ -n "${E2E_SKIP_SCREEN_TESTS:-}" ]; then
+  echo "::warning::NOT CHECKED: screen tests and the steps after them (no access to the private midscene-poc repository)"
+  step "All checks that could run passed; the screen tests were not checked"
+  exit 0
+fi
+
 step "screen tests: install the pinned framework"
 cd "$WORK/screen-tests"
 test -f package.json && test -f cases.mjs
-npm install --no-audit --no-fund > "$OUT/screen-tests-npm.log" 2>&1 || { cat "$OUT/screen-tests-npm.log"; exit 1; }
+private npm.log npm install --no-audit --no-fund
 export TEST_BROWSER_CHANNEL=chromium TEST_ENGINE=playwright
 npx playwright install chromium > /dev/null
 # What the installed README points at must really be in the installed package.
 test -f node_modules/midscene-poc/.github/instructions/site-tests.instructions.md
 
 step "screen tests: the scaffold command works after a real install"
-npx screen-test-new-site probe --dir scaffold-probe --url http://localhost:8080/ > "$OUT/screen-tests-scaffold.txt"
+private scaffold.txt npx screen-test-new-site probe --dir scaffold-probe --url http://localhost:8080/
 grep -q "from 'midscene-poc/core/" scaffold-probe/site.mjs
-node scaffold-probe/run.mjs --engine playwright --build-only > /dev/null
+private scaffold-build.txt node scaffold-probe/run.mjs --engine playwright --build-only
 
 step "screen tests: case definitions and design-document coverage (no browser)"
-node run.mjs --engine playwright --build-only | tee "$OUT/screen-tests-build.txt"
-grep -q '設計書の 3 項目中 3 項目にケースあり' "$OUT/screen-tests-build.txt"
+private build.txt node run.mjs --engine playwright --build-only
+grep -o '設計書の 3 項目中 3 項目にケースあり' "$PRIVATE/build.txt"
 
 step "screen tests: an Excel design document converted by xlsx2ai gives the same coverage"
 (cd "$WORK" && python "$REPO/tests/make_sample_design_xlsx.py" specs/設計書.xlsx && python scripts/xlsx2ai.py)
@@ -192,39 +222,38 @@ EXCEL_MD="$WORK/specs-ai/設計書/sheets/注文登録.md"
 cp "$EXCEL_MD" "$OUT/excel-design.md"
 grep -q '^| 条件 | メッセージ |$' "$EXCEL_MD"
 cp site.mjs "$OUT/site.mjs.orig"
-sed -i "s#design: DIR + '../docs/設計書.md'#design: DIR + '../specs-ai/設計書/sheets/注文登録.md'#" site.mjs
+sed -i.bak "s#design: DIR + '../docs/設計書.md'#design: DIR + '../specs-ai/設計書/sheets/注文登録.md'#" site.mjs
 grep -q "specs-ai/設計書/sheets/注文登録.md" site.mjs
-node run.mjs --engine playwright --build-only | tee "$OUT/screen-tests-build-excel.txt"
-grep -q '設計書の 3 項目中 3 項目にケースあり' "$OUT/screen-tests-build-excel.txt"
+private build-excel.txt node run.mjs --engine playwright --build-only
+grep -o '設計書の 3 項目中 3 項目にケースあり' "$PRIVATE/build-excel.txt"
 cp "$OUT/site.mjs.orig" site.mjs
 
 step "screen tests: run against the app"
-node run.mjs --engine playwright | tee "$OUT/screen-tests-run.txt"
-grep -q '結果：3/3 OK' "$OUT/screen-tests-run.txt"
+private run.txt node run.mjs --engine playwright
+grep -o '結果：3/3 OK' "$PRIVATE/run.txt"
 test -f 試験仕様書.xlsx && test -f 試験結果.xlsx && test -f 結果一覧.md && test -f out/junit.xml
 # Committed outputs must not contain machine-specific absolute paths.
 if grep -l "$WORK" 結果一覧.md 観点カバレッジ.md ./*.yaml; then echo "absolute path in a committed output" >&2; exit 1; fi
 grep -q '設計書：\.\./docs/設計書\.md' 観点カバレッジ.md
-cp 結果一覧.md report.html "$OUT/" 2>/dev/null || true
 
 step "screen tests: a change the design document does not allow is reported as NG (exit 1)"
 sed -i.bak "s/名前を入力してください'\]/お名前を入力してください']/" cases.mjs
 set +e
-node run.mjs --engine playwright > "$OUT/screen-tests-ng.txt" 2>&1
+node run.mjs --engine playwright > "$PRIVATE/ng.txt" 2>&1
 code=$?
 set -e
 mv cases.mjs.bak cases.mjs
 test "$code" -eq 1
-grep -q 'O-01' "$OUT/screen-tests-ng.txt"
+grep -q 'O-01' "$PRIVATE/ng.txt"
 
 step "xlsx_patch: add a remark to the generated result workbook by case ID"
 cd "$WORK"
-cp screen-tests/試験結果.xlsx "$OUT/試験結果.before.xlsx"
+cp screen-tests/試験結果.xlsx "$PRIVATE/試験結果.before.xlsx"
 cat > "$OUT/remark.json" <<'JSON'
 {"sheet": "試験結果", "table": {"key": "ケースID", "rows": {"O-01": {"備考": "確認済み：必須チェック"}}}}
 JSON
 python scripts/xlsx_patch.py apply screen-tests/試験結果.xlsx "$OUT/remark.json" | tee "$OUT/xlsx-patch.txt"
 grep -q '1 セルを変更しました' "$OUT/xlsx-patch.txt"
-python scripts/xlsx_patch.py diff "$OUT/試験結果.before.xlsx" screen-tests/試験結果.xlsx --expect "$OUT/remark.json"
+python scripts/xlsx_patch.py diff "$PRIVATE/試験結果.before.xlsx" screen-tests/試験結果.xlsx --expect "$OUT/remark.json"
 
 step "All end-to-end checks passed"
