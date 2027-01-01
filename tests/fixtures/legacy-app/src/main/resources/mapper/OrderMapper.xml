@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.legacy.order.OrderMapper">
+
+  <resultMap id="orderResult" type="com.example.legacy.order.Order">
+    <id column="order_id" property="orderId"/>
+    <result column="customer_id" property="customerId"/>
+    <result column="customer_name" property="customerName"/>
+    <result column="order_date" property="orderDate"/>
+    <result column="status" property="status"/>
+    <result column="amount" property="amount"/>
+  </resultMap>
+
+  <!-- 一覧と件数で共用する検索条件 -->
+  <sql id="searchFrom">
+    FROM t_order o
+    INNER JOIN m_customer c ON c.customer_id = o.customer_id
+    <where>
+      o.delete_flg = '0'
+      <if test="form.customerName != null and form.customerName != ''">
+        AND c.customer_name LIKE '%' || #{form.customerName} || '%'
+      </if>
+      <if test="form.status != null and form.status != ''">
+        AND o.status = #{form.status}
+      </if>
+    </where>
+  </sql>
+
+  <select id="search" resultMap="orderResult">
+    SELECT o.order_id, o.customer_id, c.customer_name, o.order_date, o.status, o.amount
+    <include refid="searchFrom"/>
+    ORDER BY o.order_date DESC, o.order_id
+  </select>
+
+  <select id="count" resultType="int">
+    SELECT COUNT(*)
+    <include refid="searchFrom"/>
+  </select>
+
+  <select id="findByCustomer" resultMap="orderResult">
+    SELECT o.order_id, o.customer_id, c.customer_name, o.order_date, o.status, o.amount
+    FROM t_order o
+    INNER JOIN m_customer c ON c.customer_id = o.customer_id
+    WHERE o.customer_id = #{customerId}
+      AND o.delete_flg = '0'
+    ORDER BY o.order_date DESC, o.order_id
+  </select>
+</mapper>

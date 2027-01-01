@@ -51,6 +51,8 @@
 | `scripts/guard.py` | 手動、CI または `install.py doctor --run-checks` から実行し、ローカルのコードを検査する | なし |
 | `scripts/knowledge_check.py` | 同上。`docs/knowledge/` に書かれたパスや機能 ID が実在するかを確認する | なし |
 | `scripts/spec_sync.py` | 同上。`config/spec-sync.json` に登録した設計書の表とコードの値を比べる | なし |
+| `scripts/impact.py` | 手動で実行。導入先のソース、SQL、画面、設計書を読み、変更対象の影響範囲を表示する（`--save` で `target/impact/` に保存）。標準ライブラリのみ。Git のコミット番号の取得に `git` を呼ぶ | なし |
+| `scripts/project_index.py` | `impact.py` が読み込む部品。単独では実行しない | なし |
 | `scripts/junit_report.py` | 手動または CI で実行。JUnit の結果から単体テスト成績書（Markdown と Excel）を `target/test-report/` に作る。標準ライブラリのみ。成績書には失敗メッセージが載る | なし |
 | `scripts/ai_metrics.py` | 手動で実行。マージ済み PR の一次通過率などを集計する。権限設定では許可していないため、Claude Code から実行する場合は確認が表示される | **あり**：`gh pr list` で GitHub から PR の情報（番号、タイトル、作成者、ブランチ名、日時、レビュー、コミット）を取得する。`--input` を使う場合はなし |
 | `scripts/htmx-check.mjs` | 手動で実行。引数で渡した URL を開く | 指定した URL のみ |
@@ -66,7 +68,7 @@
 | 設定 | 内容 |
 |---|---|
 | allow（ビルドと参照） | `mvnw` の `compile` / `test` / `verify` の完全一致、`git status` / `diff` / `log`、`gh pr view` / `gh issue view`（GitHub から PR と Issue の本文を読む） |
-| allow（検査スクリプト） | `scripts/guard.py`、`knowledge_check.py`、`spec_sync.py`、`junit_report.py`（引数は任意）。ビルドとテスト、これらのスクリプトは導入先のコードを実行するため、確認なしで動くのは導入先のコードを信頼できる場合に限って適切である |
+| allow（検査スクリプト） | `scripts/guard.py`、`knowledge_check.py`、`spec_sync.py`、`junit_report.py`、`impact.py`（引数は任意）。ビルドとテスト、これらのスクリプトは導入先のコードを実行するため、確認なしで動くのは導入先のコードを信頼できる場合に限って適切である |
 | deny | `.env*`、ファイル名に `credentials` / `secret` を含むファイル、`.xlsx` / `.xlsm` の読み取り。force push、`rm -rf /...` |
 | allow（画面試験） | `node run.mjs --engine playwright`（`--build-only`、`--only` を含む） |
 | ask | マイグレーションディレクトリの編集。`config/guard/`（ルール・例外・ベースライン）の編集と `guard.py --init-baseline`。画面試験の `baseline.json` の編集。スクリーンショットをモデルに送信する AI エンジンと `--heal` / `--ai-assert` |

@@ -41,6 +41,7 @@
 | [14 · 改修流程与画面试验](docs/14-改修流程与画面试验.md) | 设计书 → 实现 → 测试 → 画面试验 → 试验书的一条流程；整合 midscene-poc；用变更指示安全地改 Excel |
 | [13 · 控制矩阵](docs/13-控制矩阵.md) | 每条要求写在哪、谁拦、谁证明、还缺什么；导入后的 `doctor` 检查 |
 | [15 · 纠正变成检查](docs/15-纠正变成检查.md) | 解读演讲「All Code Is Slop (Except Mine)」：倒置的信任金字塔；`guard.py` 确定性检查、`correct` 流程、功能地图、评审看证据；刻意不做的自动合并 |
+| [16 · 影响调查](docs/16-影响调查.md) | `impact.py`：改表、列、SQL、类或画面之前，先列出会碰到的地方；怎么读结果、哪些地方它查不清 |
 | [templates/](templates/README.md) | 模板的前置条件、安装规则、权限语义、可选 hook 与 workflow 的说明 |
 | [12 · 公司环境](docs/12-公司环境.md) | 公司版与公开版的差异、导入步骤、给管理员的 managed settings 示例；[セキュリティレビュー資料（日本語）](docs/security-review.ja.md) |
 | [templates/user/](templates/user/README.md) | 个人级（`~/.claude`）：mod 的使用口径、3 个中文触发的通用 skill |
@@ -111,6 +112,8 @@ scripts/guard.py                  确定性检查：新违规、过期例外、�
 scripts/htmx-check.mjs            真实浏览器验证 HTMX 片段替换（含登录态、会话失效）
 scripts/xlsx2ai.py                Excel 设计书 → 按 sheet 拆分的 Markdown（表、标题、缩进列表、Mermaid）与 JSON
 scripts/xlsx_patch.py             按变更指示改 Excel：只动指定的单元格（可在表下的空行追加行），其余逐字节不变
+scripts/impact.py                 影响调查：表、列、SQL ID、类、画面 → 相关的画面、SQL、测试、设计书；查不清的地方单独列出
+scripts/project_index.py          impact.py 用的解析部件（不单独运行）
 scripts/spec_sync.py              设计书的表与代码的值是否一致：查实现遗漏与设计书漏改
 scripts/junit_report.py           JUnit 结果 → 単体テスト成績書（Markdown 与 Excel，观点取自 @DisplayName）
 scripts/knowledge_check.py        docs/knowledge/ 里的路径、功能 ID、用语是否过期
@@ -135,6 +138,7 @@ python3 -m unittest discover -s tests -v
 | 固定版本的 Playwright MCP 与 DBHub：MCP 握手并列出工具（Ubuntu）；workflow 文件：actionlint | 两个 MCP server 的实际浏览器操作与真实数据库 |
 | 画面试验：示例应用上从 GitHub 按 SHA 安装框架并实际运行；`xlsx_patch.py` 改写运行生成的试验结果（Ubuntu） | 真实业务项目上的画面试验；`change-flow` 在真实改修任务上的表现 |
 | Stop hook 参考样例：模拟与真实 Maven（仅 POSIX） | Copilot 各入口是否读取 AGENTS.md 与路径指令 |
+| `impact.py`：合成的旧系统示例上，埋下的影响点全部找出、查不清的地方全部列出（三平台）；示例本身用真实 PostgreSQL 跑测试（Ubuntu） | 真实业务代码上的漏报率；数据库里的处理与别的仓库看不到 |
 | `guard.py`：单元测试（三平台）；示例应用上通过、注入真实错误后报出修法；功能地图里的命令在运行中的应用上逐条执行（Ubuntu） | 起始规则在真实业务代码上的误报率；`correct` 在真实纠正上的表现 |
 | ArchUnit 与 PMD：示例应用的 `./mvnw verify`；同包引用 guard 查不到而 ArchUnit 失败；未转义的 EL 使 PMD 失败（Ubuntu） | 多模块、既有大量违规的项目上的导入（Freezing 与 `maxAllowedViolations`） |
 | Excel 设计书 → Markdown：合成工作簿的单元测试（三平台）；示例应用的 Excel 版设计书经转换后，画面试验的观点覆盖与 Markdown 原稿一致（Ubuntu） | 版式与公开样本不同的真实设计书上的还原质量 |
