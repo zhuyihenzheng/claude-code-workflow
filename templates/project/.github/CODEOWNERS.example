@@ -6,6 +6,7 @@
 
 # 決定的チェックのルールと、既存の違反・例外の受け入れ
 /config/guard/                         @OWNER
+/scripts/guard.py                      @OWNER
 /config/pmd/                           @OWNER
 /config/quality/                       @OWNER
 /src/test/java/ArchitectureTest.java   @OWNER

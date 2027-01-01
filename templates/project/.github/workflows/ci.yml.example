@@ -47,7 +47,8 @@ jobs:
       # config/quality/pom-snippet.xml を pom.xml に追加していれば、ArchUnit（レイヤー）と PMD（JSP のエスケープ）もここで検査される。
       - name: Build and test
         run: ./mvnw -B verify
-      # テストが失敗しても成績書は作る（失敗の内容が載る）。
+      # テストが失敗しても成績書は作る（失敗の内容が載る）。終了コード 1（NG あり）は上の verify がすでに失敗として報告している。
+      # 終了コード 2（結果がない・書き出せない・1 件も実行されていない）は、ここで失敗にする。
       - name: Unit test report
         if: always()
         run: python3 scripts/junit_report.py || test $? -eq 1
@@ -56,7 +57,7 @@ jobs:
         with:
           name: unit-test-report
           path: target/test-report/
-          if-no-files-found: ignore
+          if-no-files-found: error
 
   # 画面試験（screen-tests/ を導入している場合に有効にする）。アプリケーションの起動方法とテストデータの
   # 初期化はプロジェクトに合わせる。資格情報は合成データのテストアカウントを Secrets から渡す。

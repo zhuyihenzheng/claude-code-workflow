@@ -187,6 +187,37 @@ class GuardTests(unittest.TestCase):
         self.assertIn('[java-no-field-injection]', out, 'the match must be on the reported line')
         self.assertEqual(out.count('使われていない例外'), 2)
 
+    def test_one_allow_accepts_one_violation(self):
+        two = ('class OrderController {\n    @Autowired\n    private OrderService a;\n'
+               '    @Autowired\n    private OrderService b;\n}\n')
+        self.write(CONTROLLER, two)
+        self.allow(self.field_injection_allow())
+        code, out = self.run_guard()
+        self.assertEqual(code, 1, out)
+        self.assertIn(f'{CONTROLLER}:4: [java-no-field-injection]', out)
+        self.assertNotIn(f'{CONTROLLER}:2: [java-no-field-injection]', out)
+        self.assertIn('例外 1 件で受け入れる違反は 1 件だけです', out)
+        self.allow(self.field_injection_allow(), self.field_injection_allow(reason='2 か所目も同じ制約'))
+        code, out = self.run_guard()
+        self.assertEqual(code, 0, out)
+        self.assertIn('例外 2 件', out)
+
+    def test_a_broad_allow_does_not_use_up_the_line_a_specific_one_covers(self):
+        path = 'src/test/java/com/example/OrderTest.java'
+        self.write(path, 'class OrderTest {\n    @Disabled("DB-1") void a() {}\n    @Disabled("DB-2") void b() {}\n}\n')
+        common = {'rule': 'test-no-disabled', 'path': path}
+        self.allow(self.field_injection_allow(**common, match='@Disabled'),
+                   self.field_injection_allow(**common, match='@Disabled("DB-1")'))
+        code, out = self.run_guard()
+        self.assertEqual(code, 0, out)
+
+    def test_disabled_after_another_annotation_is_found_on_its_own_line(self):
+        path = 'src/test/java/com/example/OrderTest.java'
+        self.write(path, 'class OrderTest {\n\n    @Test @Disabled\n    void a() {}\n\n    @Test\n    @Disabled\n    void b() {}\n}\n')
+        code, out = self.run_guard()
+        self.assertEqual(code, 1, out)
+        self.assertEqual([line.split(':')[1] for line in out.splitlines() if line.startswith(path)], ['3', '7'])
+
     def test_allow_json_must_be_valid(self):
         self.write(guard.ALLOWLIST, '{"allow": {}}')
         code, out = self.run_guard()
