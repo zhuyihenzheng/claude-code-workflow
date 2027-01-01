@@ -250,6 +250,42 @@ class Xlsx2AiTests(unittest.TestCase):
         self.assertNotIn('b/index.md', (self.out / 'index.md').read_text(encoding='utf-8'))
         self.assertEqual(run(self.src, self.out, '--check')[0], 0)
 
+    def test_files_people_added_survive_both_reconversion_and_removal(self):
+        changed, removed, clean = (self.src / name for name in ('a.xlsx', 'b.xlsx', 'c.xlsx'))
+        for book in (changed, removed, clean):
+            make_book(book)
+        self.assertEqual(run(self.src, self.out)[0], 0)
+        notes = [self.out / 'a/sheets/レビューメモ.md', self.out / 'b/notes.txt']
+        for note in notes:
+            note.write_text('人が書いたメモ', encoding='utf-8')
+        (self.out / 'c/.DS_Store').write_bytes(b'x')
+        make_book(changed, flow_on_sheet='表紙')
+        make_book(clean, flow_on_sheet='表紙')
+        removed.unlink()
+        for with_files in (True, False):  # a manifest from before "files" was recorded protects by layout instead
+            with self.subTest(with_files=with_files):
+                if not with_files:
+                    path = self.out / xlsx2ai.MANIFEST
+                    data = json.loads(path.read_text(encoding='utf-8'))
+                    for entry in data['books'].values():
+                        entry.pop('files')
+                    path.write_text(json.dumps(data), encoding='utf-8')
+                    notes[0] = notes[0].rename(self.out / 'a/レビューメモ.md')
+                code, log = run(self.src, self.out)
+                self.assertEqual(code, 2, log)
+                for note in notes:
+                    self.assertEqual(note.read_text(encoding='utf-8'), '人が書いたメモ')
+                    self.assertIn(note.name, log)
+                self.assertTrue((self.out / 'b/index.md').is_file())
+                self.assertTrue((self.out / 'c/flows/表紙.mmd').is_file(), 'other books are still converted')
+                self.assertEqual(run(self.src, self.out, '--check')[0], 1, 'the blocked books stay stale')
+        for note in notes:
+            note.unlink()
+        code, log = run(self.src, self.out)
+        self.assertEqual(code, 0, log)
+        self.assertFalse((self.out / 'b').exists())
+        self.assertEqual(run(self.src, self.out, '--check')[0], 0)
+
     def test_lock_files_ignored_and_media_only_on_request(self):
         make_book(self.src / 'pics.xlsx', media=True)
         (self.src / '~$pics.xlsx').write_bytes(b'lock')

@@ -64,7 +64,8 @@ python3 scripts/install.py project /path/to/your-project --apply  # 写入
 python3 scripts/install.py project /path/to/your-project --apply --with-screen-tests   # 连同画面试验（midscene-poc）
 python3 scripts/install.py project /path/to/your-project --apply --with-archunit        # 连同 ArchUnit 分层测试（需按 config/quality/pom-snippet.xml 改 pom）
 python3 scripts/install.py project /path/to/your-project --apply --with-copilot-cloud-agent   # 仅在使用 Copilot 云端 agent 时：环境准备 workflow
-python3 scripts/install.py doctor /path/to/your-project           # 导入后检查：TODO 是否填完、规则是否同步、guard 是否通过、配置有无风险
+python3 scripts/install.py doctor /path/to/your-project           # 导入后检查：只读文件，不运行目标项目里的任何脚本；没查的项目显示为 skip
+python3 scripts/install.py doctor /path/to/your-project --run-checks   # 连同运行目标项目的 sync_rules / guard / knowledge_check / spec_sync（只用于信任的项目）
 python3 scripts/install.py user --apply                           # 个人级 skills → ~/.claude/skills
 ```
 
@@ -72,7 +73,7 @@ python3 scripts/install.py user --apply                           # 个人级 sk
 
 ### 第一次导入怎样算跑通
 
-1. 在目标项目的 `AGENTS.md` 填好 JDK、构建命令、参考页面与启动方式，逐个处理安装器报告的 `conflict`。回到本仓库运行 `python3 scripts/install.py doctor /path/to/your-project`，处理所有 `fail`，按项目实际情况判断每条 `warn`。
+1. 在目标项目的 `AGENTS.md` 填好 JDK、构建命令、参考页面与启动方式，逐个处理安装器报告的 `conflict`。回到本仓库运行 `python3 scripts/install.py doctor /path/to/your-project --run-checks`，处理所有 `fail`，按项目实际情况判断每条 `warn`。
 2. 在目标项目根目录运行 `python3 scripts/sync_rules.py --check`、`python3 scripts/guard.py` 和 `./mvnw verify`。如果项目已有 CI，可将这三项加入现有流水线。新建 GitHub Actions 门禁可参考 [ci.yml.example](templates/project/.github/workflows/ci.yml.example)。
 3. 选一张经常改动的页面，为一次成功操作和一次输入错误写下预期结果。启动应用，在浏览器执行两个用例，把命令、断言和截图路径写进功能地图。仓库里的[订单登记示例](tests/fixtures/sample-app/docs/feature-map/S01-order-new.md)展示了可重复执行的记录格式。
 

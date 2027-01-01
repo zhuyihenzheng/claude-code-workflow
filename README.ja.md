@@ -32,7 +32,8 @@ python3 scripts/install.py project /path/to/your-project --apply  # 書き込む
 python3 scripts/install.py project /path/to/your-project --apply --with-screen-tests   # 画面試験（midscene-poc）も導入する
 python3 scripts/install.py project /path/to/your-project --apply --with-archunit        # ArchUnit のレイヤー検査も導入する（pom.xml への追加が必要）
 python3 scripts/install.py project /path/to/your-project --apply --with-copilot-cloud-agent   # Copilot のクラウドエージェントを使う場合だけ：環境準備の workflow
-python3 scripts/install.py doctor /path/to/your-project           # 導入後の確認：TODO の残り、ルールの同期、guard の結果、設定上のリスク
+python3 scripts/install.py doctor /path/to/your-project           # 導入後の確認：ファイルを読むだけで、導入先のスクリプトは実行しない。未確認の項目は skip と表示する
+python3 scripts/install.py doctor /path/to/your-project --run-checks   # 導入先の sync_rules / guard / knowledge_check / spec_sync も実行する（信頼できるプロジェクトだけ）
 ```
 
 既存ファイルは上書きも削除もしません。
@@ -46,7 +47,7 @@ python3 scripts/install.py doctor /path/to/your-project           # 導入後の
 
 ### 初回の動作確認
 
-1. 導入先の `AGENTS.md` に JDK、ビルドコマンド、参照する画面と起動方法を記入し、インストーラーの `conflict` を確認します。このリポジトリで `python3 scripts/install.py doctor /path/to/your-project` を実行し、`fail` を解消して各 `warn` の対応要否を判断します。
+1. 導入先の `AGENTS.md` に JDK、ビルドコマンド、参照する画面と起動方法を記入し、インストーラーの `conflict` を確認します。このリポジトリで `python3 scripts/install.py doctor /path/to/your-project --run-checks` を実行し、`fail` を解消して各 `warn` の対応要否を判断します。
 2. 導入先のルートで `python3 scripts/sync_rules.py --check`、`python3 scripts/guard.py`、`./mvnw verify` を実行します。既存の CI にもこの 3 つを追加できます。GitHub Actions を新設する場合は [ci.yml.example](templates/project/.github/workflows/ci.yml.example) を参照してください。
 3. よく改修する画面を 1 つ選び、正常系と入力エラー時の期待結果を決めます。アプリを起動してブラウザーで両方を確認し、コマンド、アサーション、証跡の保存先を機能マップに記録します。[注文登録の記入例](tests/fixtures/sample-app/docs/feature-map/S01-order-new.md)を参照してください。
 

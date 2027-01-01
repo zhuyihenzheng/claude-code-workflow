@@ -16,7 +16,8 @@
 <book>-xlsx / <book>-xlsm として区別する。それでも重複する場合は終了コード 2 を返す。
 
 変換はローカルで行い、モデルのトークンは消費しない。原本が更新された場合や生成ファイルが欠けた場合は
-該当するブックを再変換し、削除されたブックの出力も削除する。--check は書き込まずに古い出力を報告し、
+該当するブックを再変換し、削除されたブックの出力も削除する。出力ディレクトリに生成物ではないファイル（人が置いた
+メモなど）がある場合は、そのブックを置き換えも削除もせず、ファイル名を示して終了コード 2 を返す。--check は書き込まずに古い出力を報告し、
 古いものがあれば終了コード 1 を返す（CI 用）。
 
 依存：pip install "exstruct==0.9.1" "excel2md==2.3.0"
@@ -32,6 +33,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -45,6 +47,8 @@ TOOL_CODE = {
 }
 # Bump when the output layout changes so every book is regenerated.
 FORMAT_VERSION = 3
+GENERATED_LAYOUT = re.compile(r'index\.md|sheets/[^/]+\.(?:md|json)|flows/[^/]+\.mmd|media/[^/]+')
+OS_FILES = {'.DS_Store', 'Thumbs.db', 'desktop.ini'}
 
 
 class ConversionError(RuntimeError):
@@ -400,6 +404,22 @@ def load_manifest(out):
     return data
 
 
+def unmanaged_files(dest, entry):
+    """Files in a book's output directory that this script did not write, so replacing or removing it would lose them."""
+    files = entry.get('files') if isinstance(entry, dict) else None
+    known = {unicodedata.normalize('NFC', f) for f in files} if isinstance(files, list) and all(isinstance(f, str) for f in files) else None
+    extra = []
+    for path in sorted(dest.rglob('*')) if dest.is_dir() else []:
+        if (path.is_dir() and not path.is_symlink()) or path.name in OS_FILES:
+            continue
+        rel = path.relative_to(dest).as_posix()
+        # Manifests written before "files" existed: fall back to the layout convert() produces.
+        managed = unicodedata.normalize('NFC', rel) in known if known is not None else bool(GENERATED_LAYOUT.fullmatch(rel))
+        if not managed or path.is_symlink():
+            extra.append(rel)
+    return extra
+
+
 def validate_destinations(out, books, previous):
     # Each book owns an entire directory (including when a deleted book is cleaned up).
     keys = set(books) | set(previous)
@@ -437,7 +457,7 @@ def run(src, out, check=False, extract_media=False, log=print):
         digest = sha256(path)
         entry = manifest['books'].get(key)
         if (manifest.get('format') == FORMAT_VERSION and isinstance(entry, dict) and entry.get('sha256') == digest
-                and entry.get('files') and all((out / key / file).is_file() for file in entry['files'])
+                and isinstance(entry.get('files'), list) and entry['files'] and all((out / key / file).is_file() for file in entry['files'])
                 and (not extract_media or entry.get('media_extracted') or not entry.get('media'))):
             continue
         stale.append(key)
@@ -445,6 +465,12 @@ def run(src, out, check=False, extract_media=False, log=print):
             log(f'古い出力：{path}')
             continue
         dest = out / key
+        extra = unmanaged_files(dest, entry)
+        if extra:
+            failures.append(key)
+            log(f'失敗：{path}：{dest} に生成物ではないファイルがあります（{", ".join(extra)}）。'
+                '置き換えると消えるため、前回の出力のまま残しました。別の場所に移してから再実行してください')
+            continue
         dest.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=dest.parent, ignore_cleanup_errors=True) as staging:
             tmp = Path(staging) / 'book'
@@ -479,15 +505,22 @@ def run(src, out, check=False, extract_media=False, log=print):
             'flows': summary['flows'], 'media': summary['media'], 'media_extracted': extract_media,
         }
         log(f"変換：{path} → {dest}（{len(summary['sheets'])} シート、フロー {len(summary['flows'])}）")
-    removed = sorted(set(manifest['books']) - set(books))
-    for key in removed:
+    removed = []
+    for key in sorted(set(manifest['books']) - set(books)):
         stale.append(key)
         if check:
             log(f'原本のない出力：{out / key}')
             continue
+        extra = unmanaged_files(out / key, manifest['books'][key])
+        if extra:
+            failures.append(key)
+            log(f'失敗：原本はありませんが、{out / key} に生成物ではないファイルがあるため削除しません（{", ".join(extra)}）。'
+                '別の場所に移してから再実行してください')
+            continue
         if (out / key).is_dir():
             shutil.rmtree(out / key)
         del manifest['books'][key]
+        removed.append(key)
         log(f'削除：{out / key}')
     missing_index = not (out / 'index.md').is_file()
     if check:

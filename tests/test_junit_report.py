@@ -95,6 +95,43 @@ class JunitReportTests(unittest.TestCase):
         self.assertEqual((cells['C1'][0], cells['E3'][0], cells['C3'][0]), ('観点', 'NG', '数量 0 は "入力エラー" にする'))
         self.assertNotEqual(cells['E3'][1], cells['E2'][1], 'NG uses its own style')
 
+    def verdict_of(self, suite):
+        self.write('target/surefire-reports/TEST-a.xml', suite)
+        code, out = self.run_report()
+        return code, out, (self.root / 'target/test-report/単体テスト成績書.md').read_text(encoding='utf-8')
+
+    def test_nothing_executed_is_unverified_and_fails(self):
+        skipped = '<testcase name="a" classname="A"><skipped/></testcase>'
+        for name, suite in (('no cases', '<testsuite name="A" tests="0"/>'),
+                            ('all skipped', f'<testsuite name="A" tests="2">{skipped}{skipped}</testsuite>')):
+            with self.subTest(name):
+                code, out, md = self.verdict_of(suite)
+                self.assertEqual(code, 2, out)
+                self.assertIn('| 判定 | 未検証 |', md)
+                self.assertIn('未検証', out)
+
+    def test_one_executed_case_with_skips_passes_and_a_failure_wins_over_skips(self):
+        skipped = '<testcase name="a" classname="A"><skipped/></testcase>'
+        code, out, md = self.verdict_of(f'<testsuite name="A"><testcase name="b" classname="A"/>{skipped}</testsuite>')
+        self.assertEqual(code, 0, out)
+        self.assertIn('| 判定 | 合格 |', md)
+        code, out, md = self.verdict_of(
+            f'<testsuite name="A"><testcase name="b" classname="A"><failure message="x"/></testcase>{skipped}</testsuite>')
+        self.assertEqual(code, 1, out)
+        self.assertIn('| 判定 | 不合格 |', md)
+
+    def test_an_unwritable_destination_is_not_reported_as_a_test_failure(self):
+        self.write('target/surefire-reports/TEST-a.xml', SUITE)
+        self.write('blocked', 'a file, not a directory')
+        code, out = self.run_report('--out', str(self.root / 'blocked'))
+        self.assertEqual(code, 2, out)
+        self.assertIn('書き出せません', out)
+
+    def test_the_ci_example_hides_neither_a_missing_report_nor_an_empty_one(self):
+        ci = (ROOT / 'templates/project/.github/workflows/ci.yml.example').read_text(encoding='utf-8')
+        self.assertIn('junit_report.py || test $? -eq 1', ci, 'only "created, with failures" may continue')
+        self.assertRegex(ci, r'path: target/test-report/\n\s+if-no-files-found: error')
+
     @unittest.skipUnless(importlib.util.find_spec('openpyxl'), 'openpyxl not installed')
     def test_the_workbook_opens_in_openpyxl(self):
         import openpyxl

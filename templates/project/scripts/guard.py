@@ -224,7 +224,7 @@ def read_text(path):
 
 class Allow:
     def __init__(self, index, data, problem):
-        self.index, self.problem, self.used = index, problem, 0
+        self.index, self.problem, self.used, self.refused = index, problem, 0, 0
         self.rule_id, self.path, self.match = (data.get(key) if isinstance(data, dict) else None
                                                for key in ('rule', 'path', 'match'))
 
@@ -288,10 +288,14 @@ def scan(root, rules, files, allows):
                 number = bisect.bisect_left(newlines, match.start()) + 1
                 source = lines[number - 1].strip()
                 covering = [a for a in allows if a.covers(rule.id, rel, source)]
+                # One approval accepts one violation; prefer the most specific entry so a broad one stays available.
+                free = max((a for a in covering if not a.used), key=lambda a: len(a.match), default=None)
+                if free:
+                    free.used += 1
+                    continue
                 for allow in covering:
-                    allow.used += 1
-                if not covering:
-                    violations.append((rule.id, rel, number, source))
+                    allow.refused += 1
+                violations.append((rule.id, rel, number, source))
     return violations, inline
 
 
@@ -425,6 +429,9 @@ def main(argv=None):
             if args.format == 'github':
                 annotate('warning', ALLOWLIST, 1, 'guard', f'使われていない例外です（allow[{allow.index}] {allow.rule_id} {allow.path}）')
             print(f'{allow.where}: [警告] 使われていない例外です（{allow.rule_id} {allow.path}）。人が削除する')
+        if allow.refused:
+            print(f'{allow.where}: 例外 1 件で受け入れる違反は 1 件だけです。match が一致する違反がほかに {allow.refused} 件あります'
+                  f'（{allow.rule_id} {allow.path}）。直すか、人が 1 件ずつ登録する')
 
     if baseline is not None and not args.paths:
         stale = sum(n - min(n, counts.get((rule_id, path), 0))
