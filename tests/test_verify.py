@@ -183,7 +183,10 @@ class Verify(unittest.TestCase):
                 pass
 
         # TCPServer, not HTTPServer: the latter looks the host name up, which takes over 30 seconds on macOS runners.
-        server = socketserver.TCPServer(('127.0.0.1', 0), Quiet)
+        class Server(socketserver.TCPServer):
+            allow_reuse_address = True  # lets the application take over the port at once
+
+        server = Server(('127.0.0.1', 0), Quiet)
         port = server.server_address[1]
         threading.Thread(target=server.serve_forever, daemon=True).start()
         url = f'http://127.0.0.1:{port}/'
