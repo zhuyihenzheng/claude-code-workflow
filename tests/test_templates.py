@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -105,6 +106,25 @@ class TemplateTests(unittest.TestCase):
                         'git push origin fix-form', 'git push --follow-tags'):
             with self.subTest(command=command):
                 self.assertFalse(denied(command))
+
+    def test_company_security_review_lists_every_script_and_the_sandbox_limits(self):
+        review = (ROOT / 'docs/security-review.ja.md').read_text(encoding='utf-8')
+        for path in sorted((PROJECT / 'scripts').iterdir()):
+            if path.is_file():
+                self.assertIn(f'| `scripts/{path.name}`', review)
+        for path in sorted((ROOT / 'templates/user/skills').glob('*/scripts/*')):
+            self.assertIn(path.relative_to(ROOT / 'templates/user/skills').as_posix(), review)
+        self.assertNotIn('サンドボックスのネットワーク許可リストで制限する', review,
+                         'the sandbox covers Bash only; MCP servers such as Playwright run outside it')
+
+    def test_company_edition_passes_its_own_policy(self):
+        spec = importlib.util.spec_from_file_location('install', ROOT / 'scripts/install.py')
+        install = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(install)
+        found = [(level, message) for level, message in install.doctor(PROJECT, policy='company')
+                 if message.startswith('company policy')]
+        self.assertEqual({level for level, _ in found}, {'ok'}, found)
+        self.assertEqual(len(found), 4)
 
     def test_company_edition_hardening(self):
         settings = json.loads((PROJECT / '.claude/settings.json').read_text(encoding='utf-8'))
