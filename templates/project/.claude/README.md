@@ -43,6 +43,7 @@ GitHub Copilot と併用する場合に Copilot へ効くもの・効かない�
 ## 設計書・知識・成績書のスクリプト
 
 - `scripts/knowledge_check.py`（`docs/knowledge/` の記載が古くないか）、`scripts/spec_sync.py`（設計書の表とコードの値が一致するか）、`scripts/junit_report.py`（JUnit の結果から単体テスト成績書を作る）は読み取りと生成だけを行うため許可している。
+- `scripts/impact.py`（変更対象の影響範囲を調べる）は読み取りだけを行うため許可している。`--save` の書き込み先は `target/impact/` に固定している。`scripts/project_index.py` はその部品で、単独では実行しない。Java（Spring MVC）、MyBatis、Thymeleaf／JSP、SQL ファイルを対象とし、文字列の解析で分からない箇所は「調べきれなかった箇所」に出す。
 - `scripts/ai_metrics.py`（AI の PR の手戻りの推移）は GitHub の PR を読むため許可していない。人が月に一度などの間隔で実行し、結果をチームで確認する。
 - `config/spec-sync.json` は通常のファイルとして編集できる。対応を削って不一致を隠していないかは、レビューで確認する。
 

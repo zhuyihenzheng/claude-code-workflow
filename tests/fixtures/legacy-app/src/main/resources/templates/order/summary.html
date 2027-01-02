@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head><meta charset="UTF-8"><title>月次売上</title></head>
+<body>
+<h1>月次売上</h1>
+<table>
+  <tr th:each="row : ${rows}"><td th:text="${row['sales_month']}"></td><td th:text="${row['total_amount']}"></td></tr>
+</table>
+</body>
+</html>

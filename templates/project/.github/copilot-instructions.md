@@ -10,6 +10,7 @@
 - Excel 設計書は直接読まず、`specs-ai/index.md` から必要なシートの Markdown（`sheets/<シート>.md`）だけを参照する。修正は変更指示（JSON）を書いて `scripts/xlsx_patch.py` で適用し、直接編集しない。画面試験の期待値は設計書から取り、`baseline.json` は人だけが更新する。
 - 決定的チェック：変更後とコミット前に `python scripts/guard.py` を実行し、違反は表示された直し方で直す。`./mvnw verify` の ArchUnit（レイヤー）と PMD（JSP のエスケープ）の失敗も、表示された理由に従って直す。ルールを弱めず、例外（`config/guard/allow.json`）とベースラインを追加しない（人だけが行う）。回避策を正当化するコメントやコメントアウトしたコードを残さない。
 - 手順：エンドポイントの追加、改修、人からの修正指示、機能マップ、プロジェクト知識の書き戻しは `.claude/skills/` の skill（`spring-endpoint`、`change-flow`、`correct`、`feature-map`、`knowledge`）に従う。Copilot もこのディレクトリの skill を読み込む。
+- 影響調査：既存の表・列・SQL・クラス・画面を変更する前に `python scripts/impact.py <対象>` を実行し（例：`t_order.order_date`）、挙がった箇所を読む。「調べきれなかった箇所」を影響なしと扱わない。
 - プロジェクト知識：作業の最初に `docs/knowledge/`（用語集・コードマップ）を読み、最後に確かめた事実を書き戻して `python scripts/knowledge_check.py` を実行する。設計書とコードの対応は `python scripts/spec_sync.py` で確認する。単体テスト成績書は `./mvnw test` の後に `python scripts/junit_report.py` で作成し、手で編集しない。
 - レビュー：`REVIEW.md` の順序と観点で確認する。証跡から始め、例外（`config/guard/allow.json`）の追加、ベースラインの件数の増加、ルールの削除や緩和はマージ不可として指摘する。
 - マージ済みマイグレーションは変更せず、タスクの範囲外のコードをついでにリファクタリングしない。バージョン、画面構成、具体的なコマンドは `AGENTS.md` の「本システム固有情報」を参照し、「チーム共通ルール」を緩和しない。

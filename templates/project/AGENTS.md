@@ -30,6 +30,7 @@
 - 回避策を正当化するコメントやコメントアウトしたコードを残さない。直せない外部の制約は、テストかルールで表し、課題番号を記載する。〔guard: comment-workaround, java-no-commented-out-code〕
 - 完了の報告では、主張ではなく証跡（実行したコマンドと結果、スクリーンショットの保存先、`docs/feature-map/` の機能 ID）を示す。画面や機能は機能マップの名称と ID で呼ぶ。
 - 作業の最初に `docs/knowledge/`（用語集 `glossary.md`、コードマップ `codemap.md`）を読み、依頼の言葉と修正箇所を引く。作業の最後に、今回確かめた事実を書き戻す（`knowledge` skill）。記載が古くなっていないことは `python scripts/knowledge_check.py` が確認する。
+- 既存の表・列・SQL・クラス・画面を変更する前に `python scripts/impact.py <対象>` で影響範囲を調べ（例：`t_order.order_date`、`OrderMapper.search`、`order/search`）、挙がった箇所を読んで対応の要否を決める。「調べきれなかった箇所」は影響なしと扱わず、人に示すか別の方法で確かめる。終了コード 2 は「見つからない」であり「影響なし」ではない。
 - 設計書の表とコードの値の対応（メッセージ一覧など）は `config/spec-sync.json` に登録し、`python scripts/spec_sync.py` で一致を確認する。不一致は、設計書が正しければコードを、コードが正しければ設計書を直す。
 
 ### 制約・セキュリティ・データの取り扱い
