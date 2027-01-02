@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head><meta charset="UTF-8"><title>注文検索</title></head>
+<body>
+<h1>注文検索</h1>
+<form id="search-form" method="get" th:action="@{/orders}" th:object="${form}">
+  <label>顧客名 <input type="text" th:field="*{customerName}"></label>
+  <span class="error" th:if="${#fields.hasErrors('customerName')}" th:errors="*{customerName}"></span>
+  <label>状態
+    <select th:field="*{status}">
+      <option value="">すべて</option>
+      <option value="NEW">新規</option>
+      <option value="SHIPPED">出荷済</option>
+      <option value="CANCELLED">取消</option>
+    </select>
+  </label>
+  <span class="error" th:if="${#fields.hasErrors('status')}" th:errors="*{status}"></span>
+  <button type="submit" id="search">検索</button>
+</form>
+<div id="result" th:if="${orders != null}">
+  <p><span id="count" th:text="${count}"></span> 件</p>
+  <p id="empty" th:if="${#lists.isEmpty(orders)}" th:text="#{I101}"></p>
+  <div th:replace="~{fragments/order-table :: table(${orders})}"></div>
+</div>
+</body>
+</html>

@@ -28,35 +28,25 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      # .claude/rules/ を編集したのに Copilot 用の生成物を更新していない場合に失敗する。
-      - name: Generated Copilot instructions are in sync
-        run: python3 scripts/sync_rules.py --check
-      # 修正指示から作ったルール（config/guard/rules.json）。新しい違反、期限切れの例外、壊れたルールで失敗する。
-      # --format github で、違反が PR の該当行に注釈として表示される。
-      - name: Deterministic checks (guard)
-        run: python3 scripts/guard.py --format github
-      # docs/knowledge/ の記載（パス、機能 ID、用語）が古くなっていないか。
-      - name: Project knowledge is current
-        run: python3 scripts/knowledge_check.py
-      # config/spec-sync.json に登録した設計書の表とコードの値が一致しているか（登録がなければ何もしない）。
-      - name: Design documents match the code
-        run: python3 scripts/spec_sync.py
       # Excel 設計書を使用する場合は有効にする（Python 3.11+ と変換ツールのインストールが必要）。
       # - name: Converted Excel specs are up to date
       #   run: python3 scripts/xlsx2ai.py --check
-      # config/quality/pom-snippet.xml を pom.xml に追加していれば、ArchUnit（レイヤー）と PMD（JSP のエスケープ）もここで検査される。
-      - name: Build and test
-        run: ./mvnw -B verify
-      # テストが失敗しても成績書は作る（失敗の内容が載る）。終了コード 1（NG あり）は上の verify がすでに失敗として報告している。
-      # 終了コード 2（結果がない・書き出せない・1 件も実行されていない）は、ここで失敗にする。
-      - name: Unit test report
-        if: always()
-        run: python3 scripts/junit_report.py || test $? -eq 1
+      # 手元と同じコマンド（config/verify.json の検査）。失敗だけでなく、未実行（ツール不足、テスト 0 件など）でも止まる。
+      # config/quality/pom-snippet.xml を pom.xml に追加していれば、ArchUnit と PMD もビルドの中で検査される。
+      # 画面の確認を CI でも行う場合は、config/verify.json の screen を設定し、次の 3 行を有効にして --except screen を外す。
+      # - uses: actions/setup-node@v4
+      # - run: npm install --no-save --no-package-lock playwright@1.65.1
+      # - run: npx playwright install --with-deps chromium
+      - name: Verify
+        run: python3 scripts/verify.py --all --except screen
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: unit-test-report
-          path: target/test-report/
+          name: verify
+          path: |
+            target/verify/
+            target/test-report/
+            target/page-check/
           if-no-files-found: error
 
   # 画面試験（screen-tests/ を導入している場合に有効にする）。アプリケーションの起動方法とテストデータの

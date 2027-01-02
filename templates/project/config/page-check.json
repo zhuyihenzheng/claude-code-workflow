@@ -1,0 +1,10 @@
+{
+  "_note": "画面の動作確認の内容（scripts/page-check.mjs）。cases に 1 件ずつ追加する。期待値は設計書から取る。書き方は _example と scripts/page-check.mjs の冒頭を参照。実行するには config/verify.json の screen を設定する。",
+  "_example": {
+    "id": "S01-1", "name": "状態で絞り込む", "source": "docs/design/注文検索.md 1. 検索条件",
+    "open": "/orders", "select": {"#status": "NEW"}, "click": "#search",
+    "expect": {"texts": {"#result tbody td:first-child": ["A003", "A002"]}, "value": {"#status": "NEW"}}
+  },
+  "base": "http://localhost:8080",
+  "cases": []
+}

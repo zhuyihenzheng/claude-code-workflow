@@ -183,9 +183,9 @@ class TemplateTests(unittest.TestCase):
         self.assertIn('Edit(/config/guard/**)', perms['ask'])
 
     def test_guard_runs_in_ci_and_the_skills_name_real_files(self):
-        self.assertIn('run: python3 scripts/guard.py --format github\n',
+        self.assertIn('run: python3 scripts/verify.py --all --except screen\n',
                       (PROJECT / '.github/workflows/ci.yml.example').read_text(encoding='utf-8'))
-        for name in ('correct', 'feature-map', 'spring-endpoint', 'change-flow', 'knowledge'):
+        for name in ('correct', 'feature-map', 'spring-endpoint', 'change-flow', 'knowledge', 'legacy-change'):
             text = (PROJECT / '.claude/skills' / name / 'SKILL.md').read_text(encoding='utf-8')
             for path in set(re.findall(r'(?:scripts|config|docs/feature-map)/[\w./-]+\.(?:py|mjs|json|md)', text)):
                 with self.subTest(skill=name, path=path):

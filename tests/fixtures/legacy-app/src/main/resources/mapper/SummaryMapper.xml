@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.legacy.common.SummaryMapper">
+  <!-- v_monthly_sales は t_order を集計するビュー -->
+  <select id="monthlySales" resultType="map">
+    SELECT sales_month, total_amount FROM v_monthly_sales ORDER BY sales_month
+  </select>
+
+  <select id="dump" resultType="map">
+    SELECT * FROM ${table}
+  </select>
+</mapper>

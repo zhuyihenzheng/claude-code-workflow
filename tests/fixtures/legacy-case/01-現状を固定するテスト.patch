@@ -1,0 +1,37 @@
+diff --git a/src/test/java/com/example/legacy/order/OrderMapperTest.java b/src/test/java/com/example/legacy/order/OrderMapperTest.java
+index e1edacc..87ea3dd 100644
+--- a/src/test/java/com/example/legacy/order/OrderMapperTest.java
++++ b/src/test/java/com/example/legacy/order/OrderMapperTest.java
+@@ -44,6 +44,13 @@ class OrderMapperTest {
+         assertThat(ids(form("", ""))).hasSize(5);
+     }
+ 
++    @Test
++    @DisplayName("顧客名は途中や末尾の一致でも見つかる（前方一致ではない）")
++    void byTheMiddleOfTheCustomerName() {
++        assertThat(ids(form("商事", null))).containsExactly("A005", "A002", "A001");
++        assertThat(ids(form("プル工", null))).containsExactly("A004", "A003");
++    }
++
+     @Test
+     @DisplayName("顧客名は部分一致、状態は完全一致で、両方の条件を満たすものを返す")
+     void byCustomerNameAndStatus() {
+diff --git a/src/test/java/com/example/legacy/order/OrderSearchControllerTest.java b/src/test/java/com/example/legacy/order/OrderSearchControllerTest.java
+index 631a548..bed725b 100644
+--- a/src/test/java/com/example/legacy/order/OrderSearchControllerTest.java
++++ b/src/test/java/com/example/legacy/order/OrderSearchControllerTest.java
+@@ -57,6 +57,14 @@ class OrderSearchControllerTest {
+                 .andExpect(content().string(not(containsString("id=\"result\""))));
+     }
+ 
++    @Test
++    @DisplayName("CSV は入力チェックエラーのとき 400 を返し、データを出力しない")
++    void csvRejectsInvalidConditions() throws Exception {
++        mvc.perform(get("/orders/csv").param("customerName", "あ".repeat(41)))
++                .andExpect(status().isBadRequest())
++                .andExpect(content().string(not(containsString("A001"))));
++    }
++
+     @Test
+     @DisplayName("CSV は画面と同じ条件で出力する")
+     void csvUsesTheSameConditions() throws Exception {
