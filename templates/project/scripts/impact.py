@@ -25,6 +25,7 @@ import project_index as pi  # noqa: E402
 KINDS = ('table', 'column', 'sql', 'class', 'screen')
 LABELS = {'table': '表', 'column': '列', 'sql': 'SQL', 'class': 'クラス', 'screen': '画面'}
 MANY_SCREENS = 10
+OWN_FILES = {'scripts/impact.py', 'scripts/change_record.py', 'config/guard/rules.json'}  # They contain example names.
 TABLE_POSITION = r'\b(?:from|join|into|update|table)\s+'
 SECTIONS = (('screens', '画面・入口', ('画面・入口', '場所', '経路・理由')), ('java', 'Java の処理', ('クラス・メソッド', '場所', '経路・理由')),
             ('sql', 'SQL', ('SQL ID', '場所', '理由')), ('db', 'データベース定義・SQL ファイル', ('対象', '場所', '理由')),
@@ -405,6 +406,9 @@ class Impact:
                         self.add('uses', match.group(1), script.at(0), 'JavaScript')
         for method in methods:
             self.reach(method, '対象の画面を表示')
+            for name in re.findall(r'\w+', ' '.join(str(t) for t in method.params.values())):
+                for java_type in self.index.types.get(name, []):
+                    self.add('items', name, java_type.place, f'{method.owner.name}.{method.name} が受け取る画面の入力')
         self._uses([m.key for m in methods])
 
     def _uses(self, keys):
@@ -624,7 +628,7 @@ class Impact:
         listed = {row['place'].split(':')[0] for rows in self.rows.values() for row in rows}
         for name in self.names:
             for rel, source in self.index.files.items():
-                if rel in listed or rel.endswith('.md'):
+                if rel in listed or rel.endswith('.md') or rel in OWN_FILES:
                     continue
                 match = pi.word(name).search(source.text)
                 if match:

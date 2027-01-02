@@ -43,6 +43,7 @@
 | [15 · 纠正变成检查](docs/15-纠正变成检查.md) | 解读演讲「All Code Is Slop (Except Mine)」：倒置的信任金字塔；`guard.py` 确定性检查、`correct` 流程、功能地图、评审看证据；刻意不做的自动合并 |
 | [16 · 影响调查](docs/16-影响调查.md) | `impact.py`：改表、列、SQL、类或画面之前，先列出会碰到的地方；怎么读结果、哪些地方它查不清 |
 | [17 · 统一验证](docs/17-统一验证.md) | `verify.py`：一个命令跑完该跑的检查，没跑的不会显示为合格；怎么配置、怎么换技术栈 |
+| [18 · 旧代码改修与完整案例](docs/18-旧代码改修与完整案例.md) | 怎么用 Claude 或 Copilot 改旧系统：三档流程、改修记录、两边交接，以及一个从改修指示走到试验书的例子 |
 | [templates/](templates/README.md) | 模板的前置条件、安装规则、权限语义、可选 hook 与 workflow 的说明 |
 | [12 · 公司环境](docs/12-公司环境.md) | 公司版与公开版的差异、导入步骤、给管理员的 managed settings 示例；[セキュリティレビュー資料（日本語）](docs/security-review.ja.md) |
 | [templates/user/](templates/user/README.md) | 个人级（`~/.claude`）：mod 的使用口径、3 个中文触发的通用 skill |
@@ -88,6 +89,7 @@ CLAUDE.md                         @AGENTS.md + Claude Code 专属补充
 .claude/rules/{jsp,htmx}.md       按路径加载的页面规则
 .claude/agents/code-reviewer.md   只读评审子代理
 .claude/skills/spring-endpoint/   新增接口 / 页面片段的标准流程
+.claude/skills/legacy-change/     改既有代码的标准流程：影响调查 → 先用测试固定现有行为 → 最小修改 → 验证；按风险分三档
 .claude/skills/change-flow/       改修的标准流程：设计书 → 实现 → 单体测试 → 画面试验 → 试验书
 .claude/skills/correct/           被纠正后的标准流程：把错误落到设计、类型、guard 规则或测试上
 .claude/skills/feature-map/       功能地图的创建与更新
@@ -106,6 +108,7 @@ config/spec-sync.json             设计书的表与代码的值的对应（例�
 config/pmd/jsp-ruleset.xml        PMD 的 JSP 转义检查（NoUnsanitizedJSPExpression）
 config/quality/pom-snippet.xml    加进 pom.xml 的 ArchUnit 依赖与 maven-pmd-plugin，二者都在 ./mvnw verify 中运行
 docs/feature-map/README.md        功能地图的书式：一个功能一个文件，命令与合格结果
+docs/changes/README.md            改修记录的书式：每个影响点改或不改、理由；也是 Claude 与 Copilot 之间交接用的文件
 docs/knowledge/README.md          项目知识的书式：用语集（业务用语 ↔ 代码名）与代码地图（功能 ID ↔ 文件、注意点）
 .mcp.json                         隔离的 Playwright（本地进程，固定版本）
 scripts/sync_rules.py             rules → Copilot 指令的同步与 --check
@@ -118,6 +121,7 @@ scripts/htmx-check.mjs            真实浏览器验证 HTMX 片段替换（含�
 scripts/xlsx2ai.py                Excel 设计书 → 按 sheet 拆分的 Markdown（表、标题、缩进列表、Mermaid）与 JSON
 scripts/xlsx_patch.py             按变更指示改 Excel：只动指定的单元格（可在表下的空行追加行），其余逐字节不变
 scripts/impact.py                 影响调查：表、列、SQL ID、类、画面 → 相关的画面、SQL、测试、设计书；查不清的地方单独列出
+scripts/change_record.py          改修记录：把影响调查的结果变成待判断清单，漏判断即失败（verify.py 也会检查）
 scripts/project_index.py          impact.py 用的解析部件（不单独运行）
 scripts/spec_sync.py              设计书的表与代码的值是否一致：查实现遗漏与设计书漏改
 scripts/junit_report.py           JUnit 结果 → 単体テスト成績書（Markdown 与 Excel，观点取自 @DisplayName）
@@ -145,6 +149,7 @@ python3 -m unittest discover -s tests -v
 | Stop hook 参考样例：模拟与真实 Maven（仅 POSIX） | Copilot 各入口是否读取 AGENTS.md 与路径指令 |
 | `verify.py`、`mybatis_check.py`、`page-check.mjs`：在旧系统示例上从头跑通；写错项目名、改坏旧条件、绑错表单字段分别被对应的检查发现（Ubuntu） | 真实项目上的配置工作量；Windows 上启动应用做画面确认 |
 | `impact.py`：合成的旧系统示例上，埋下的影响点全部找出、查不清的地方全部列出（三平台）；示例本身用真实 PostgreSQL 跑测试（Ubuntu） | 真实业务代码上的漏报率；数据库里的处理与别的仓库看不到 |
+| 完整案例“注文検索加日期范围”：从改修指示到试验书按顺序跑通；漏掉边界日期、改坏旧条件、写错消息、绑错字段分别被对应的检查发现（Ubuntu） | Claude 与 Copilot 在真实改修中是否按流程做；改修记录里“理由”写得对不对只能靠评审 |
 | `guard.py`：单元测试（三平台）；示例应用上通过、注入真实错误后报出修法；功能地图里的命令在运行中的应用上逐条执行（Ubuntu） | 起始规则在真实业务代码上的误报率；`correct` 在真实纠正上的表现 |
 | ArchUnit 与 PMD：示例应用的 `./mvnw verify`；同包引用 guard 查不到而 ArchUnit 失败；未转义的 EL 使 PMD 失败（Ubuntu） | 多模块、既有大量违规的项目上的导入（Freezing 与 `maxAllowedViolations`） |
 | Excel 设计书 → Markdown：合成工作簿的单元测试（三平台）；示例应用的 Excel 版设计书经转换后，画面试验的观点覆盖与 Markdown 原稿一致（Ubuntu） | 版式与公开样本不同的真实设计书上的还原质量 |

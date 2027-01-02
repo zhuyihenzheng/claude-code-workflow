@@ -12,6 +12,7 @@
 | `rules/*.md` | `paths:` に一致するファイルを扱うときだけ読み込まれるルール | 編集後に `python3 scripts/sync_rules.py` を実行し、Copilot 用の `.github/instructions/` を再生成する |
 | `agents/code-reviewer.md` | 読み取り専用のレビュー用サブエージェント | Bash を持たないため、呼び出し側が diff を渡す。確認の基準は `../REVIEW.md`（Copilot のコードレビューと共通） |
 | `skills/spring-endpoint/` | エンドポイント／画面フラグメント追加の標準手順 | TODO の参考パスをプロジェクトの実例に置き換える |
+| `skills/legacy-change/` | 既存コードの変更手順（影響調査 → 現状をテストで固定 → 最小の変更 → 検証）。リスクで 3 段階に分ける | 段階の目安をプロジェクトの基準に合わせる |
 | `skills/change-flow/` | 改修の標準手順（設計書 → 実装 → 単体テスト → 画面試験 → 試験書） | 画面試験を導入していない場合は、該当ステップを `htmx-check.mjs` で代替する |
 | `skills/correct/` | 修正指示を設計・型・guard のルール・テストに変える手順 | ルールは `../config/guard/rules.json` に追加する |
 | `skills/feature-map/` | 機能マップ（`../docs/feature-map/`）の作成・更新 | 画面を変更した PR で該当する機能ファイルも更新する |
@@ -51,6 +52,7 @@ GitHub Copilot と併用する場合に Copilot へ効くもの・効かない�
 
 - `scripts/knowledge_check.py`（`docs/knowledge/` の記載が古くないか）、`scripts/spec_sync.py`（設計書の表とコードの値が一致するか）、`scripts/junit_report.py`（JUnit の結果から単体テスト成績書を作る）は読み取りと生成だけを行うため許可している。
 - `scripts/impact.py`（変更対象の影響範囲を調べる）は読み取りだけを行うため許可している。`--save` の書き込み先は `target/impact/` に固定している。`scripts/project_index.py` はその部品で、単独では実行しない。Java（Spring MVC）、MyBatis、Thymeleaf／JSP、SQL ファイルを対象とし、文字列の解析で分からない箇所は「調べきれなかった箇所」に出す。
+- `scripts/change_record.py`（影響箇所への判断を `docs/changes/` に記録し、漏れを検出する）も許可している。書き込み先は `docs/changes/` に固定している。`check` は `verify.py` から実行され、作業中の記録に未判断の箇所が残っていれば失敗する。段階「高」の「承認」を AI が書いていないかは、レビューで確認する。
 - `scripts/ai_metrics.py`（AI の PR の手戻りの推移）は GitHub の PR を読むため許可していない。人が月に一度などの間隔で実行し、結果をチームで確認する。
 - `config/spec-sync.json` は通常のファイルとして編集できる。対応を削って不一致を隠していないかは、レビューで確認する。
 

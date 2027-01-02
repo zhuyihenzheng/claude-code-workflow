@@ -9,6 +9,8 @@
      "run": ["{python}", "scripts/knowledge_check.py"], "nothing_to_check": "知識ファイルはまだありません"},
     {"id": "spec", "name": "設計書とコードの値の一致", "quick": true, "when": ["**"],
      "run": ["{python}", "scripts/spec_sync.py"], "incomplete_codes": [2], "nothing_to_check": "チェックがありません|登録していません"},
+    {"id": "changes", "name": "改修記録（影響箇所の判断漏れ）", "quick": true, "when": ["**"],
+     "run": ["{python}", "scripts/change_record.py", "check"], "incomplete_codes": [2], "nothing_to_check": "改修記録はありません"},
     {"id": "mybatis", "name": "Mapper と XML の対応", "quick": true, "when": ["**/*.java", "**/src/**/*.xml"],
      "run": ["{python}", "scripts/mybatis_check.py"], "incomplete_codes": [2], "nothing_to_check": "SQL 0 件"},
     {"id": "build", "name": "ビルドとテスト", "when": ["**/src/**", "**/pom.xml", "config/pmd/**", ".mvn/**", "mvnw*"],
