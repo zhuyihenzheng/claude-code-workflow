@@ -97,6 +97,9 @@ node scripts/htmx-check.mjs --storage-state target/htmx-check/state.json --clear
 - skill [`change-flow`](project/.claude/skills/change-flow/SKILL.md) 把设计书、实现、单体测试、画面试验、试验书串成一条流程。
 - `xlsx_patch.py` 的 `table.append` 在表下的空行追加行（沿用最后一行的格式；没有空行就停下，不插入行）。
 - [`project/scripts/spec_sync.py`](project/scripts/spec_sync.py) 按 `config/spec-sync.json` 比较设计书的表（含 `xlsx2ai.py` 生成的 Markdown）与代码里用正则取出的值，报告实现遗漏、设计书漏改、值不同、同一个 ID 在代码里有两个值，以及 `{0}` / `{1}` 颠倒。
+- [`project/scripts/verify.py`](project/scripts/verify.py) 按 [`project/config/verify.json`](project/config/verify.json) 选择并执行检查，用法见 [17 · 统一验证](../docs/17-统一验证.md)。`mybatis_check.py` 与 `page-check.mjs` 是其中的两项，也可以单独运行。
+- [`project/scripts/impact.py`](project/scripts/impact.py) 调查改动的影响范围，用法和局限见 [16 · 影响调查](../docs/16-影响调查.md)。
+- [`project/scripts/change_record.py`](project/scripts/change_record.py) 与 skill [`legacy-change`](project/.claude/skills/legacy-change/SKILL.md)：改既有代码的流程和改修记录，见 [18 · 旧代码改修与完整案例](../docs/18-旧代码改修与完整案例.md)。
 - [`project/scripts/junit_report.py`](project/scripts/junit_report.py) 从 `target/surefire-reports/` 生成 単体テスト成績書（Markdown 与 Excel），观点取自测试的 `@DisplayName`。一件都没有实际执行（0 件或全部跳过）时判定为“未検証”，退出码 2。
 
 ## 越用越准：项目知识与度量

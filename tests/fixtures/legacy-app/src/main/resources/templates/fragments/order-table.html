@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<body>
+<table th:fragment="table(orders)" class="orders">
+  <thead><tr><th>注文番号</th><th>注文日</th><th>顧客名</th><th>状態</th><th>金額</th></tr></thead>
+  <tbody>
+    <tr th:each="order : ${orders}">
+      <td th:text="${order.orderId}"></td>
+      <td th:text="${#temporals.format(order.orderDate, 'yyyy/MM/dd')}"></td>
+      <td><a th:href="@{/customers/{id}(id=${order.customerId})}" th:text="${order.customerName}"></a></td>
+      <td th:text="${order.status}"></td>
+      <td th:text="${#numbers.formatInteger(order.amount, 1, 'COMMA')}"></td>
+    </tr>
+  </tbody>
+</table>
+</body>
+</html>

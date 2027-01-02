@@ -1,0 +1,17 @@
+{
+  "base": "http://localhost:8080",
+  "cases": [
+    {"id": "S01-1", "name": "顧客名と状態の両方で絞り込み、条件を画面に残す", "source": "docs/design/注文検索.md 1、2",
+     "open": "/orders", "fill": {"#customerName": "サンプル"}, "select": {"#status": "NEW"}, "click": "#search",
+     "expect": {"path": "/orders", "texts": {"#result tbody td:first-child": ["A003"]}, "contains": {"#count": "1"},
+                "value": {"#customerName": "サンプル", "#status": "NEW"}}},
+    {"id": "S01-2", "name": "0 件のとき I101 を表示する", "source": "docs/design/注文検索.md 2、メッセージ一覧 I101",
+     "open": "/orders", "fill": {"#customerName": "該当なし"}, "click": "#search",
+     "expect": {"contains": {"body": "該当する注文はありません"}, "value": {"#customerName": "該当なし"}}},
+    {"id": "S02-1", "name": "顧客詳細に、その顧客の注文だけを新しい順に表示する", "source": "共用部品 fragments/order-table",
+     "open": "/customers/C001",
+     "expect": {"texts": {".orders tbody td:first-child": ["A005", "A002", "A001"]}}},
+    {"id": "S03-1", "name": "月次売上は削除済みを除いて合計する", "source": "docs/design/月次売上.md",
+     "open": "/summary", "expect": {"contains": {"body": ["2026-12", "9000"]}}}
+  ]
+}

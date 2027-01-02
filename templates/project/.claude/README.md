@@ -12,6 +12,7 @@
 | `rules/*.md` | `paths:` に一致するファイルを扱うときだけ読み込まれるルール | 編集後に `python3 scripts/sync_rules.py` を実行し、Copilot 用の `.github/instructions/` を再生成する |
 | `agents/code-reviewer.md` | 読み取り専用のレビュー用サブエージェント | Bash を持たないため、呼び出し側が diff を渡す。確認の基準は `../REVIEW.md`（Copilot のコードレビューと共通） |
 | `skills/spring-endpoint/` | エンドポイント／画面フラグメント追加の標準手順 | TODO の参考パスをプロジェクトの実例に置き換える |
+| `skills/legacy-change/` | 既存コードの変更手順（影響調査 → 現状をテストで固定 → 最小の変更 → 検証）。リスクで 3 段階に分ける | 段階の目安をプロジェクトの基準に合わせる |
 | `skills/change-flow/` | 改修の標準手順（設計書 → 実装 → 単体テスト → 画面試験 → 試験書） | 画面試験を導入していない場合は、該当ステップを `htmx-check.mjs` で代替する |
 | `skills/correct/` | 修正指示を設計・型・guard のルール・テストに変える手順 | ルールは `../config/guard/rules.json` に追加する |
 | `skills/feature-map/` | 機能マップ（`../docs/feature-map/`）の作成・更新 | 画面を変更した PR で該当する機能ファイルも更新する |
@@ -25,7 +26,7 @@ GitHub Copilot と併用する場合に Copilot へ効くもの・効かない�
 ## 権限（settings.json）
 
 - プロジェクトルート／worktree ルートから Claude Code を起動する。`/src/...` のようなパスはそこを基準に解決される。有効な権限は `/permissions` で確認する。
-- Maven は `compile` / `test` / `verify` の完全一致のみを許可している。`Bash(./mvnw *)` のような広い許可は deploy や任意のプラグイン実行も通すため追加しない。
+- Maven は `compile` / `test` / `verify` の完全一致と、`scripts/verify.py` を通した実行だけを許可している。`Bash(./mvnw *)` のような広い許可は deploy や任意のプラグイン実行も通すため追加しない。
 - deny／ask は Claude Code の組み込みツールに対する制御であり、プロセスの隔離ではない。任意のスクリプト、MCP、hooks の権限は別途管理する（OS のサンドボックス、最小権限の認証情報）。
 - マイグレーションのディレクトリは deny ではなく ask としている。新規追加は確認のうえで行い、マージ済みファイルの不変性はマイグレーションツールと CI で検証する。
 
@@ -39,9 +40,18 @@ GitHub Copilot と併用する場合に Copilot へ効くもの・効かない�
 - guard は文字列の一致しか見ない。クラス間の依存は ArchUnit（`src/test/java/ArchitectureTest.java`）、JSP の構文に基づく検査は PMD（`config/pmd/jsp-ruleset.xml`）で行い、どちらも `./mvnw verify` で実行される。導入時に既存の違反が多い場合は、ArchUnit は `FreezingArchRule`、PMD は `maxAllowedViolations` で現状を記録し、以後は減らすだけにする。
 - maven-pmd-plugin の設定は `<plugin>` 直下に置く。`<execution>` の中に置くと、`check` が内部で実行する解析に設定が渡らず、JSP を検査しないまま成功する。
 
+## 統一検証（verify）
+
+- `python3 scripts/verify.py` は `config/verify.json` の検査のうち、変更したファイルに関係するものを実行し、結果を `target/verify/` に残す。結果は「合格・失敗・未実行・不適用」の 4 つで、終了コードは 0 = すべて合格、1 = 失敗、2 = 未実行がある。人、Claude Code、Copilot、CI が同じコマンドを使う。
+- `config/verify.json` に書いたコマンドは確認なしで実行されるため、このファイルの編集は ask とし、CODEOWNERS の対象にしている。導入時に人が `screen`（画面の確認）の起動コマンドを設定する。別の技術スタックでは `run` と `when` を置き換える（例：`"run": ["npm", "test"]`）。`junit` に JUnit 形式の結果ファイルを指定すると、1 件も動いていないテストを合格にしない。
+- `--test クラス#メソッド` は、決まった形のテスト名だけを受け付ける。これにより、単体のテストは確認なしで実行でき、`./mvnw *` のような広い許可は不要になる。
+- 結果はファイルの内容の識別子と一緒に保存される。コードを変えると `--status` が「今のコードに対するものではない」と答える。
+
 ## 設計書・知識・成績書のスクリプト
 
 - `scripts/knowledge_check.py`（`docs/knowledge/` の記載が古くないか）、`scripts/spec_sync.py`（設計書の表とコードの値が一致するか）、`scripts/junit_report.py`（JUnit の結果から単体テスト成績書を作る）は読み取りと生成だけを行うため許可している。
+- `scripts/impact.py`（変更対象の影響範囲を調べる）は読み取りだけを行うため許可している。`--save` の書き込み先は `target/impact/` に固定している。`scripts/project_index.py` はその部品で、単独では実行しない。Java（Spring MVC）、MyBatis、Thymeleaf／JSP、SQL ファイルを対象とし、文字列の解析で分からない箇所は「調べきれなかった箇所」に出す。
+- `scripts/change_record.py`（影響箇所への判断を `docs/changes/` に記録し、漏れを検出する）も許可している。書き込み先は `docs/changes/` に固定している。`check` は `verify.py` から実行され、作業中の記録に未判断の箇所が残っていれば失敗する。段階「高」の「承認」を AI が書いていないかは、レビューで確認する。
 - `scripts/ai_metrics.py`（AI の PR の手戻りの推移）は GitHub の PR を読むため許可していない。人が月に一度などの間隔で実行し、結果をチームで確認する。
 - `config/spec-sync.json` は通常のファイルとして編集できる。対応を削って不一致を隠していないかは、レビューで確認する。
 

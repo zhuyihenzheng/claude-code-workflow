@@ -8,3 +8,4 @@ __pycache__/
 Thumbs.db
 desktop.ini
 node_modules/
+target/
