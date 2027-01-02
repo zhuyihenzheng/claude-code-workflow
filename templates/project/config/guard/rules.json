@@ -13,6 +13,28 @@
       }
     },
     {
+      "id": "thymeleaf-no-utext",
+      "files": ["**/templates/**/*.html"],
+      "pattern": "\\bth[:-]utext\\s*=|\\[\\((?=\\s*[$*#@~|'])",
+      "message": "Thymeleaf でエスケープしない出力（th:utext、[(...)]）を使わない。th:text または [[...]] で出力する。HTML の断片は fragment にして th:replace で取り込む。利用者が入力した HTML を表示する要件なら、サーバー側で許可リストによる無害化を行い、人が allow.json に例外を登録する。",
+      "origin": "AGENTS.md「画面の実装規約と検証」（出力のエスケープ）",
+      "examples": {
+        "bad": ["<p th:utext=\"${order.note}\"></p>", "<p data-th-utext=\"${order.note}\"></p>", "<p>[(${order.note})]</p>"],
+        "good": ["<p th:text=\"${order.note}\"></p>", "<p>[[${order.note}]]</p>", "<script>var a = [(1 + 2) * 3];</script>"]
+      }
+    },
+    {
+      "id": "mybatis-no-string-substitution",
+      "files": ["**/mapper/**/*.xml", "**/mappers/**/*.xml", "**/*Mapper.xml", "**/*Dao.xml", "**/src/main/java/**/*Mapper.java"],
+      "pattern": "\\$\\{",
+      "message": "MyBatis の SQL に ${...} で値を埋め込まない（SQL インジェクションになり、影響調査でも追えない）。値は #{...} で渡す。並び順や列は <choose> で固定の候補から選ぶ。LIKE は '%' || #{name} || '%' のように書く。",
+      "origin": "AGENTS.md「制約・セキュリティ・データの取り扱い」（SQL インジェクション）",
+      "examples": {
+        "bad": ["ORDER BY ${sortColumn}", "WHERE customer_name LIKE '%${name}%'", "@Select(\"SELECT * FROM ${table}\")"],
+        "good": ["WHERE customer_name LIKE '%' || #{name} || '%'", "<when test=\"sort == 'date'\">ORDER BY order_date</when>"]
+      }
+    },
+    {
       "id": "java-no-field-injection",
       "files": ["**/src/main/java/**/*.java"],
       "pattern": "@(?:Autowired|Inject|Resource)\\b(?:\\s*\\([^)]*\\))?(?:\\s+@\\w+(?:\\([^)]*\\))?)*\\s+(?:(?:private|protected|public|static|final|transient|volatile)\\s+)*[\\w.]+(?:<[^;(){}]*>)?(?:\\[\\])*\\s+\\w+\\s*(?:=[^;]*)?;",

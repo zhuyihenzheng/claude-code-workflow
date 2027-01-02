@@ -1,0 +1,8 @@
+{
+  "checks": [
+    {"id": "messages",
+     "design": {"file": "docs/design/メッセージ一覧.md", "key": "メッセージID", "value": "メッセージ"},
+     "code": {"files": ["src/main/resources/messages*.properties"], "pattern": "^(?P<key>[A-Za-z0-9_.-]+)\\s*[=:]\\s*(?P<value>.*)$"},
+     "normalize": ["placeholders", "whitespace"]}
+  ]
+}

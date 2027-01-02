@@ -1,0 +1,26 @@
+{
+  "_note": "python scripts/verify.py が実行する検査の一覧。run のコマンドは確認なしで実行されるため、編集は人が承認する。使わない検査は削除し、別の技術スタックでは run と when を置き換える。{python} は実行中の Python、{mvnw} は ./mvnw（Windows では mvnw.cmd）になる。",
+  "checks": [
+    {"id": "guard", "name": "規約の決定的チェック", "quick": true, "when": ["**"],
+     "run": ["{python}", "scripts/guard.py"], "github_args": ["--format", "github"], "incomplete_codes": [2]},
+    {"id": "rules", "name": "Copilot 用の指示の同期", "quick": true, "when": [".claude/rules/**", ".github/instructions/**"],
+     "run": ["{python}", "scripts/sync_rules.py", "--check"], "incomplete_codes": [2]},
+    {"id": "knowledge", "name": "用語集・コードマップ", "quick": true, "when": ["**"],
+     "run": ["{python}", "scripts/knowledge_check.py"], "nothing_to_check": "知識ファイルはまだありません"},
+    {"id": "spec", "name": "設計書とコードの値の一致", "quick": true, "when": ["**"],
+     "run": ["{python}", "scripts/spec_sync.py"], "incomplete_codes": [2], "nothing_to_check": "チェックがありません|登録していません"},
+    {"id": "mybatis", "name": "Mapper と XML の対応", "quick": true, "when": ["**/*.java", "**/src/**/*.xml"],
+     "run": ["{python}", "scripts/mybatis_check.py"], "incomplete_codes": [2], "nothing_to_check": "SQL 0 件"},
+    {"id": "build", "name": "ビルドとテスト", "when": ["**/src/**", "**/pom.xml", "config/pmd/**", ".mvn/**", "mvnw*"],
+     "run": ["{mvnw}", "-B", "verify"],
+     "junit": ["**/target/surefire-reports/TEST-*.xml", "**/target/failsafe-reports/TEST-*.xml"]},
+    {"id": "report", "name": "単体テスト成績書", "needs": "build", "when": ["**/src/**", "**/pom.xml"],
+     "run": ["{python}", "scripts/junit_report.py"], "incomplete_codes": [2]},
+    {"id": "screen", "name": "画面の動作確認",
+     "when": ["**/src/main/resources/templates/**", "**/src/main/resources/static/**", "**/src/main/resources/messages*.properties",
+              "**/src/main/webapp/**", "**/*Controller.java", "**/*Form.java"],
+     "run": null, "todo": "config/page-check.json に確認内容を書き、run と app を設定する（書き方は scripts/page-check.mjs の冒頭）"}
+  ],
+  "single_test": {"run": ["{mvnw}", "-B", "-Dtest={test}", "-Dsurefire.failIfNoSpecifiedTests=false", "test"],
+                  "junit": ["**/target/surefire-reports/TEST-*.xml"]}
+}

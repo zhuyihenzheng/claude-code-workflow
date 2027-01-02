@@ -62,6 +62,7 @@ jobs:
     env:
       HTMX_CHECK_REQUIRED: '1'
       MCP_SERVERS_REQUIRED: '1'
+      PAGE_CHECK_REQUIRED: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -72,10 +73,11 @@ jobs:
           node-version: '22'
       - run: npm install --no-save --no-package-lock playwright@1.65.1 htmx.org@2.0.11
       - run: npx playwright install --with-deps chromium
-      - run: python -m unittest tests.test_htmx_check tests.test_mcp_servers -v
+      - run: python -m unittest tests.test_htmx_check tests.test_page_check tests.test_mcp_servers -v
   legacy-app:
     # The Spring Boot + MyBatis + Thymeleaf sample that impact.py is checked against really builds, and its tests
-    # pass on a real PostgreSQL (embedded binaries from Maven Central, no Docker).
+    # pass on a real PostgreSQL (embedded binaries from Maven Central, no Docker). verify.py runs them together with
+    # the browser check, and planted mistakes must each be caught.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -85,7 +87,21 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - run: mvn -B -ntp -f tests/fixtures/legacy-app/pom.xml test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --no-package-lock playwright@1.65.1
+      - run: npx playwright install --with-deps chromium
+      - run: bash tests/e2e_legacy_app.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: legacy-app-e2e
+          path: e2e-output/
+          if-no-files-found: ignore
   sample-app:
     # Real Spring Boot + JSP + HTMX app: installer, mvnw verify, Stop hook against
     # real javac output, and htmx-check.mjs against the running server.

@@ -31,7 +31,7 @@
 |---|---|---|---|
 | Claude Code 本体 | `downloads.claude.ai` または npm | 管理者が `requiredMinimumVersion` などで管理する | 常時 |
 | `@playwright/mcp@0.0.85`（Microsoft） | `registry.npmjs.org` | 直接依存のバージョンのみ固定。推移的依存は固定していない | Claude Code の起動時（`npx`） |
-| `playwright`、Chromium | npm、Playwright の配布サーバー | 導入先で固定する | `scripts/htmx-check.mjs` の実行時 |
+| `playwright`、Chromium | npm、Playwright の配布サーバー | 導入先で固定する | `scripts/htmx-check.mjs`、`scripts/page-check.mjs` の実行時 |
 | `midscene-poc`（画面試験フレームワーク） | `github.com`（非公開リポジトリ。取得には読み取り権限が必要。npm の Git 依存として取得） | コミット SHA（`bac60a7db489…`）で固定 | `screen-tests/` で `npm install` した場合のみ |
 | `playwright@1.65.1` と Chromium | npm、Playwright の配布サーバー | 直接依存のバージョンを固定 | 同上 |
 | `exstruct==0.9.1`、`excel2md==2.3.0` | PyPI | 直接依存のバージョンのみ固定 | `scripts/xlsx2ai.py` の実行時（Excel 設計書を使用する場合のみ） |
@@ -48,11 +48,14 @@
 | `.claude/hooks/verify-stop.py` | **未登録の参考サンプル**。登録しない限り実行されない | なし（Maven を起動する） |
 | `scripts/sync_rules.py` | 手動または CI で実行。標準ライブラリのみ | なし |
 | `scripts/xlsx2ai.py` | ローカルで設計書を Markdown と JSON に変換する。生成物も原本と同じ機密区分で扱う | なし |
+| `scripts/verify.py` | 手動または CI で実行。**`config/verify.json` に書かれたコマンドを利用者の権限で実行する**（既定は下の検査スクリプトと `mvnw verify`）。結果とログを `target/verify/` に残す。標準ライブラリのみ | なし（実行するコマンドによる）。画面の確認では、設定した URL の応答を待つ |
+| `scripts/mybatis_check.py` | 手動または `verify.py` から実行。Mapper のインターフェースと XML を読み、食い違いを表示する | なし |
+| `scripts/page-check.mjs` | 手動または `verify.py` から実行。`config/page-check.json` の画面を開いて操作し、スクリーンショットを `target/page-check/` に残す | 指定した URL のみ |
 | `scripts/guard.py` | 手動、CI または `install.py doctor --run-checks` から実行し、ローカルのコードを検査する | なし |
 | `scripts/knowledge_check.py` | 同上。`docs/knowledge/` に書かれたパスや機能 ID が実在するかを確認する | なし |
 | `scripts/spec_sync.py` | 同上。`config/spec-sync.json` に登録した設計書の表とコードの値を比べる | なし |
 | `scripts/impact.py` | 手動で実行。導入先のソース、SQL、画面、設計書を読み、変更対象の影響範囲を表示する（`--save` で `target/impact/` に保存）。標準ライブラリのみ。Git のコミット番号の取得に `git` を呼ぶ | なし |
-| `scripts/project_index.py` | `impact.py` が読み込む部品。単独では実行しない | なし |
+| `scripts/project_index.py` | `impact.py` と `mybatis_check.py` が読み込む部品。単独では実行しない | なし |
 | `scripts/junit_report.py` | 手動または CI で実行。JUnit の結果から単体テスト成績書（Markdown と Excel）を `target/test-report/` に作る。標準ライブラリのみ。成績書には失敗メッセージが載る | なし |
 | `scripts/ai_metrics.py` | 手動で実行。マージ済み PR の一次通過率などを集計する。権限設定では許可していないため、Claude Code から実行する場合は確認が表示される | **あり**：`gh pr list` で GitHub から PR の情報（番号、タイトル、作成者、ブランチ名、日時、レビュー、コミット）を取得する。`--input` を使う場合はなし |
 | `scripts/htmx-check.mjs` | 手動で実行。引数で渡した URL を開く | 指定した URL のみ |
@@ -68,10 +71,10 @@
 | 設定 | 内容 |
 |---|---|
 | allow（ビルドと参照） | `mvnw` の `compile` / `test` / `verify` の完全一致、`git status` / `diff` / `log`、`gh pr view` / `gh issue view`（GitHub から PR と Issue の本文を読む） |
-| allow（検査スクリプト） | `scripts/guard.py`、`knowledge_check.py`、`spec_sync.py`、`junit_report.py`、`impact.py`（引数は任意）。ビルドとテスト、これらのスクリプトは導入先のコードを実行するため、確認なしで動くのは導入先のコードを信頼できる場合に限って適切である |
+| allow（検査スクリプト） | `scripts/verify.py`（`--test` はクラス名とメソッド名の形だけを受け付け、Maven の任意の引数は渡せない）、`mybatis_check.py`、`guard.py`、`knowledge_check.py`、`spec_sync.py`、`junit_report.py`、`impact.py`（引数は任意）。ビルドとテスト、これらのスクリプトは導入先のコードを実行するため、確認なしで動くのは導入先のコードを信頼できる場合に限って適切である |
 | deny | `.env*`、ファイル名に `credentials` / `secret` を含むファイル、`.xlsx` / `.xlsm` の読み取り。force push、`rm -rf /...` |
 | allow（画面試験） | `node run.mjs --engine playwright`（`--build-only`、`--only` を含む） |
-| ask | マイグレーションディレクトリの編集。`config/guard/`（ルール・例外・ベースライン）の編集と `guard.py --init-baseline`。画面試験の `baseline.json` の編集。スクリーンショットをモデルに送信する AI エンジンと `--heal` / `--ai-assert` |
+| ask | マイグレーションディレクトリの編集。`config/verify.json`（確認なしで実行されるコマンドの一覧）の編集。`config/guard/`（ルール・例外・ベースライン）の編集と `guard.py --init-baseline`。画面試験の `baseline.json` の編集。スクリーンショットをモデルに送信する AI エンジンと `--heal` / `--ai-assert` |
 | deny（画面試験） | 基準の更新（`--update-baseline` / `--update-visual`、人だけが行う）。スクリーンショットを埋め込んだ `screen-tests/report.html` の読み取り |
 | その他 | `bypassPermissions` モードを無効化。claude.ai コネクタと Artifact を無効化 |
 

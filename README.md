@@ -42,6 +42,7 @@
 | [13 · 控制矩阵](docs/13-控制矩阵.md) | 每条要求写在哪、谁拦、谁证明、还缺什么；导入后的 `doctor` 检查 |
 | [15 · 纠正变成检查](docs/15-纠正变成检查.md) | 解读演讲「All Code Is Slop (Except Mine)」：倒置的信任金字塔；`guard.py` 确定性检查、`correct` 流程、功能地图、评审看证据；刻意不做的自动合并 |
 | [16 · 影响调查](docs/16-影响调查.md) | `impact.py`：改表、列、SQL、类或画面之前，先列出会碰到的地方；怎么读结果、哪些地方它查不清 |
+| [17 · 统一验证](docs/17-统一验证.md) | `verify.py`：一个命令跑完该跑的检查，没跑的不会显示为合格；怎么配置、怎么换技术栈 |
 | [templates/](templates/README.md) | 模板的前置条件、安装规则、权限语义、可选 hook 与 workflow 的说明 |
 | [12 · 公司环境](docs/12-公司环境.md) | 公司版与公开版的差异、导入步骤、给管理员的 managed settings 示例；[セキュリティレビュー資料（日本語）](docs/security-review.ja.md) |
 | [templates/user/](templates/user/README.md) | 个人级（`~/.claude`）：mod 的使用口径、3 个中文触发的通用 skill |
@@ -75,7 +76,7 @@ python3 scripts/install.py user --apply                           # 个人级 sk
 ### 第一次导入怎样算跑通
 
 1. 在目标项目的 `AGENTS.md` 填好 JDK、构建命令、参考页面与启动方式，逐个处理安装器报告的 `conflict`。回到本仓库运行 `python3 scripts/install.py doctor /path/to/your-project --run-checks`，处理所有 `fail`，按项目实际情况判断每条 `warn`。
-2. 在目标项目根目录运行 `python3 scripts/sync_rules.py --check`、`python3 scripts/guard.py` 和 `./mvnw verify`。如果项目已有 CI，可将这三项加入现有流水线。新建 GitHub Actions 门禁可参考 [ci.yml.example](templates/project/.github/workflows/ci.yml.example)。
+2. 在 `config/verify.json` 里设置画面确认（`screen`）的启动命令，删掉不用的检查，然后在目标项目根目录运行 `python3 scripts/verify.py --all`。如果项目已有 CI，可将这一条加入现有流水线。新建 GitHub Actions 门禁可参考 [ci.yml.example](templates/project/.github/workflows/ci.yml.example)。
 3. 选一张经常改动的页面，为一次成功操作和一次输入错误写下预期结果。启动应用，在浏览器执行两个用例，把命令、断言和截图路径写进功能地图。仓库里的[订单登记示例](tests/fixtures/sample-app/docs/feature-map/S01-order-new.md)展示了可重复执行的记录格式。
 
 安装后目标项目多出：
@@ -99,7 +100,7 @@ CLAUDE.md                         @AGENTS.md + Claude Code 专属补充
 .github/CODEOWNERS.example        改名后：guard 规则与基线、AI 规则的修改必须由指定的人批准（对 Copilot 也生效）
 REVIEW.md                         评审顺序与观点：Claude 的评审子代理、Copilot code review 与人审共用
 config/copilot/                   Copilot 的内容排除清单（与 settings 的 deny 一致）与设置说明
-config/guard/rules.json           guard 规则：每条带修法、来源与真实错误样例（起始 10 条）
+config/guard/rules.json           guard 规则：每条带修法、来源与真实错误样例（起始 12 条）
 config/guard/allow.json           guard 的例外：只由人登记（期限、批准人、理由）；编辑为 ask，CODEOWNERS 管
 config/spec-sync.json             设计书的表与代码的值的对应（例如消息一览 ↔ messages.properties）
 config/pmd/jsp-ruleset.xml        PMD 的 JSP 转义检查（NoUnsanitizedJSPExpression）
@@ -108,6 +109,10 @@ docs/feature-map/README.md        功能地图的书式：一个功能一个文�
 docs/knowledge/README.md          项目知识的书式：用语集（业务用语 ↔ 代码名）与代码地图（功能 ID ↔ 文件、注意点）
 .mcp.json                         隔离的 Playwright（本地进程，固定版本）
 scripts/sync_rules.py             rules → Copilot 指令的同步与 --check
+scripts/verify.py                 统一验证：按改动选择检查并留下证据；结果只有合格、失败、未执行、不适用四种
+config/verify.json                verify.py 跑哪些检查（换技术栈时改这里；编辑为 ask，CODEOWNERS 管）
+scripts/mybatis_check.py          Mapper 接口与 XML 的对应、#{…} 与 <if test> 的项目名是否存在
+scripts/page-check.mjs            真实浏览器验证普通画面（Thymeleaf / JSP 的表单提交），内容写在 config/page-check.json
 scripts/guard.py                  确定性检查：新违规、过期例外、写坏的规则即失败；既有违规只减不增
 scripts/htmx-check.mjs            真实浏览器验证 HTMX 片段替换（含登录态、会话失效）
 scripts/xlsx2ai.py                Excel 设计书 → 按 sheet 拆分的 Markdown（表、标题、缩进列表、Mermaid）与 JSON
@@ -138,6 +143,7 @@ python3 -m unittest discover -s tests -v
 | 固定版本的 Playwright MCP 与 DBHub：MCP 握手并列出工具（Ubuntu）；workflow 文件：actionlint | 两个 MCP server 的实际浏览器操作与真实数据库 |
 | 画面试验：示例应用上从 GitHub 按 SHA 安装框架并实际运行；`xlsx_patch.py` 改写运行生成的试验结果（Ubuntu） | 真实业务项目上的画面试验；`change-flow` 在真实改修任务上的表现 |
 | Stop hook 参考样例：模拟与真实 Maven（仅 POSIX） | Copilot 各入口是否读取 AGENTS.md 与路径指令 |
+| `verify.py`、`mybatis_check.py`、`page-check.mjs`：在旧系统示例上从头跑通；写错项目名、改坏旧条件、绑错表单字段分别被对应的检查发现（Ubuntu） | 真实项目上的配置工作量；Windows 上启动应用做画面确认 |
 | `impact.py`：合成的旧系统示例上，埋下的影响点全部找出、查不清的地方全部列出（三平台）；示例本身用真实 PostgreSQL 跑测试（Ubuntu） | 真实业务代码上的漏报率；数据库里的处理与别的仓库看不到 |
 | `guard.py`：单元测试（三平台）；示例应用上通过、注入真实错误后报出修法；功能地图里的命令在运行中的应用上逐条执行（Ubuntu） | 起始规则在真实业务代码上的误报率；`correct` 在真实纠正上的表现 |
 | ArchUnit 与 PMD：示例应用的 `./mvnw verify`；同包引用 guard 查不到而 ArchUnit 失败；未转义的 EL 使 PMD 失败（Ubuntu） | 多模块、既有大量违规的项目上的导入（Freezing 与 `maxAllowedViolations`） |

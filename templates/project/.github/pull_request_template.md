@@ -6,10 +6,8 @@
 
 レビューは diff より先にここを確認する。「確認しました」ではなく、実行したコマンドと結果を記載する。
 
-- `python scripts/guard.py`：
-- `./mvnw verify`：
-- 単体テスト成績書（`python scripts/junit_report.py` の出力先）：
-- 設計書との一致（`python scripts/spec_sync.py`。設計書を変えた場合）：
+- `python scripts/verify.py` の結果（`target/verify/summary.md` の表を貼り付ける）：
+- 影響調査（`python scripts/impact.py <対象>`。挙がった箇所のうち変更しなかったものと理由）：
 - 画面（`docs/feature-map/` の機能 ID と手順、スクリーンショットまたは `結果一覧.md`）：
 - 実施していない検証とその理由：
 
